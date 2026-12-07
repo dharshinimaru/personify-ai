@@ -120,7 +120,7 @@ export function doneScreen({ connect, needed, name = "ask_or_proceed" }: DoneInf
     "  · You'll get a notification when it's ready. Then run:",
     `      personify auto on ${name}`,
     ...(connected.some((a) => a !== "claude_code")
-      ? ["  · It scores and answers Claude Code prompts only. In Cursor and Codex it keeps your red lines."]
+      ? ["  · Cursor and Codex prompts are scored the same way. Each agent earns its own trust."]
       : []),
     ...(connect?.daemon === "failed" ? ["", "  The background service did not start, so nothing is watched yet. Run `personify init` again."] : []),
     "",

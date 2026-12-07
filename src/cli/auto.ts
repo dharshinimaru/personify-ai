@@ -17,7 +17,9 @@ import { BEHAVIOUR_KEYS, keyLabel, parseBehaviourKey } from "../engine/behaviour
 import { behaviourRepos, behaviourStatus, turnOffBehaviour } from "../engine/behaviour/ledger.js";
 import { allStatuses, autoName, clearOffer, inRepo, modeOf, NEVER_AUTO, promotionStatus, PROMOTION, readRecords, setMode, TYPE_LABEL } from "../daemon/autoAnswer.js";
 import { gatesFor, trustLevel } from "../daemon/trust.js";
-import type { DecisionType } from "../shared/schema.js";
+import type { AgentName, DecisionType } from "../shared/schema.js";
+import { AGENT_NAMES, AGENTS, permissionModeKey } from "../daemon/agents.js";
+import { WORK_KEY } from "../engine/behaviour/work.js";
 import { DECISION_TYPES } from "./init.js";
 import type { CliEnv } from "./env.js";
 
@@ -58,6 +60,7 @@ export function autoStatusLines(env: CliEnv): string[] {
       `  Ready means: at least ${PROMOTION.minLabelled} of your answers seen, at least ${PROMOTION.minWouldAct} where it would have answered,`,
       `  right at least ${PROMOTION.minPrecision * 100}% of those, and none of the last ${PROMOTION.cleanTail} wrong.`,
       `  Types: ${DECISION_TYPES.map(autoName).join(", ")}. Turn one on with \`personify auto on <type>\`.`,
+      ...otherAgentLines(env, store),
       "",
       "  Deciding as you (Claude Code only). The same gates, plus calibration error under 0.05.",
       ...behaviourStateLines(store),
@@ -73,7 +76,74 @@ export function autoStatusLines(env: CliEnv): string[] {
   return lines;
 }
 
+/** `auto on|off <type> --agent cursor|codex`: the same gates, on that agent's own record. */
+function agentSwitch(env: CliEnv, sub: string, name: string | undefined, agent: AgentName, repo?: string): { lines: string[]; code: number } {
+  const store = openStore(env.dbPath);
+  try {
+    const who = AGENT_NAMES[agent];
+    const type = typeNamed(name);
+    if (sub === "off") {
+      const mine = store.listBehaviourModes().filter((m) => m.mode === "auto" && m.name.startsWith(permissionModeKey(agent, "")) && (!type || m.name === permissionModeKey(agent, type)) && (!repo || m.repo === repo));
+      for (const m of mine) store.setBehaviourMode(m.name, m.repo, "shadow");
+      for (const m of mine) clearOffer(env.personifyDir, m.name.slice(m.name.indexOf(":") + 1) as DecisionType, agent);
+      return { lines: [mine.length ? `Off in ${who}. personify will ask you again.` : `Nothing was on in ${who}.`], code: 0 };
+    }
+    if (!type) return { lines: [`usage: personify auto on <type> --agent ${agent}`, `  types: ${DECISION_TYPES.map(autoName).join(", ")}`], code: 1 };
+    if (NEVER_AUTO.has(type)) return { lines: [`${label(type)} always ask you. This can't be turned on.`], code: 1 };
+    const where = `${label(type)} in ${who}${repo ? ` (${repo})` : ""}`;
+    const level = trustLevel(store, type, repo);
+    if (level === "always_me") return { lines: [`You set ${label(type)} to always ask you. Change it with \`personify trust\` first.`], code: 1 };
+    const s = promotionStatus(inRepo(readRecords(env.personifyDir, agent), repo), type, gatesFor(level));
+    if (!s.ready) return { lines: [`Not ready to answer ${where} yet: ${s.missing.join(", ")}.`, "Run `personify auto` to see progress."], code: 1 };
+    store.setBehaviourMode(permissionModeKey(agent, type), repo ?? "", "auto");
+    return {
+      lines: [
+        `On: personify will answer ${where} for you when it is confident (right ${s.rightWhenActing} of ${s.wouldAct} times so far).`,
+        "Your red lines, credential access and destructive actions still ask you.",
+        `Turn off any time: personify auto off ${name} --agent ${agent}`,
+      ],
+      code: 0,
+    };
+  } finally {
+    store.close();
+  }
+}
+
+/** One line per type that Cursor or Codex has asked about. */
+export function otherAgentLines(env: CliEnv, store: Store): string[] {
+  const lines: string[] = [];
+  for (const agent of AGENTS) {
+    if (agent === "claude_code") continue;
+    const records = readRecords(env.personifyDir, agent);
+    const on = store.listBehaviourModes().filter((m) => m.mode === "auto" && m.name.startsWith(permissionModeKey(agent, "")));
+    if (records.length === 0 && on.length === 0) continue;
+    lines.push("", `  ${AGENT_NAMES[agent]} (its own record: nothing earned elsewhere counts here)`);
+    for (const type of DECISION_TYPES.filter((t) => !NEVER_AUTO.has(t))) {
+      const mine = records.filter((r) => r.type === type);
+      const isOn = on.some((m) => m.name === permissionModeKey(agent, type));
+      if (mine.length === 0 && !isOn) continue;
+      const s = promotionStatus(records, type, gatesFor(trustLevel(store, type)));
+      const state = isOn ? "ON" : s.ready ? `READY: \`personify auto on ${autoName(type)} --agent ${agent}\`` : `not ready: ${s.missing.join(", ")}`;
+      lines.push(`    ${label(type).padEnd(29)} ${s.labelled} answered prompts  ${state}`);
+    }
+  }
+  return lines;
+}
+
 export function autoCommand(args: string[], env: CliEnv): { lines: string[]; code: number } {
+  const flag = args.indexOf("--agent");
+  if (flag >= 0) {
+    const agent = args[flag + 1] as AgentName | undefined;
+    if (!agent || !AGENTS.includes(agent)) return { lines: [`usage: personify auto on|off <type> --agent ${AGENTS.join("|")}`], code: 1 };
+    const rest = args.filter((_, i) => i !== flag && i !== flag + 1);
+    if (agent === "claude_code") return autoCommand(rest, env);
+    const r = rest.indexOf("--repo");
+    const inRepoName = r >= 0 ? rest[r + 1] : undefined;
+    const [sub, name] = r >= 0 ? rest.filter((_, i) => i !== r && i !== r + 1) : rest;
+    if (sub !== "on" && sub !== "off") return { lines: [`usage: personify auto on|off <type> --agent ${agent}`], code: 1 };
+    if (!existsSync(env.dbPath)) return { lines: ["Nothing here yet. Run `personify init`."], code: 1 };
+    return agentSwitch(env, sub, name, agent, inRepoName);
+  }
   const at = args.indexOf("--repo");
   const repo = at >= 0 ? args[at + 1] : undefined;
   const [sub, named] = at >= 0 ? args.filter((_, i) => i !== at && i !== at + 1) : args;
@@ -104,6 +174,13 @@ export function autoCommand(args: string[], env: CliEnv): { lines: string[]; cod
         clearOffer(env.personifyDir, t);
       }
       const also = target === "--all" ? BEHAVIOUR_KEYS.filter((k) => turnOffBehaviour(store, k) > 0).map(keyLabel) : [];
+      if (target === "--all") {
+        for (const m of store.listBehaviourModes().filter((m) => m.mode === "auto" && (m.name.startsWith("permission@") || m.name === WORK_KEY))) {
+          store.setBehaviourMode(m.name, m.repo, "shadow");
+          const agent = AGENTS.find((a) => m.name.startsWith(`permission@${a}:`));
+          also.push(agent ? `${label(m.name.slice(m.name.indexOf(":") + 1))} in ${AGENT_NAMES[agent]}` : "work check");
+        }
+      }
       const off = [...changed.map(label), ...perRepo.map((m) => `${label(m.name.slice("permission:".length))} in ${m.repo}`), ...also];
       return { lines: [off.length ? `Off: ${off.join(", ")}. personify will ask you again.` : "Nothing was on."], code: 0 };
     }

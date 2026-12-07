@@ -14,6 +14,7 @@ const KINDS: Record<string, EventKind> = {
   beforeSubmitPrompt: "prompt_submit",
   preToolUse: "pre_tool",
   postToolUse: "post_tool",
+  postToolUseFailure: "post_tool",
   beforeShellExecution: "permission_request",
   afterShellExecution: "post_tool",
   beforeMCPExecution: "permission_request",
@@ -110,7 +111,8 @@ function toolFromPayload(
 ): { name: string; input: Record<string, unknown> } | null {
   switch (nativeEvent) {
     case "preToolUse":
-    case "postToolUse": {
+    case "postToolUse":
+    case "postToolUseFailure": {
       const name = str(payload.tool_name);
       if (!name) return null;
       return { name, input: sanitizeToolInput(name, payload.tool_input) };

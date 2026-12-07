@@ -177,6 +177,6 @@ describe("personify init", () => {
     const both = doneScreen({ connect: { connected: ["claude_code", "cursor"], declined: [], failed: [] }, needed: "It needs about 10 more prompts you answer yourself before it can help." }).join("\n");
     expect(both).toContain("Use Claude Code or Cursor as usual.");
     expect(both).toContain("about 10 more prompts you answer yourself");
-    expect(both).toContain("Claude Code prompts only");
+    expect(both).toContain("Each agent earns its own trust");
   });
 });

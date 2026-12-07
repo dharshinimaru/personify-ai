@@ -37,6 +37,7 @@ export const CURSOR_HOOK_EVENTS = [
   "beforeSubmitPrompt",
   "preToolUse",
   "postToolUse",
+  "postToolUseFailure",
   "beforeShellExecution",
   "beforeMCPExecution",
   "afterMCPExecution",

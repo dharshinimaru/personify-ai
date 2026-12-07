@@ -88,7 +88,9 @@ It watches before it helps. That wait is the point: it only acts once it has pro
 | **When it's proven: you get a notification** | With Claude Code history, as few as 10 live prompts. Without, about 50. It needs 90%+ accuracy and no recent misses. |
 | **You decide: turn it on** | Run `personify auto on ask_or_proceed`. It answers routine prompts for you, and tells you the first time it does. Correct it once and it goes back to watching. |
 
-Permission prompts are scored and answered in Claude Code. In Cursor and Codex it keeps your red lines.
+Permission prompts are scored and answered in Claude Code, Cursor and Codex. Each agent earns its own trust: turning a kind on for one never turns it on for another (`personify auto on <type> --agent cursor`).
+
+Cursor asks its hook before **every** shell command, including ones it would run without asking you. Sandboxed commands, and ones that finish too fast for anyone to have clicked, are not learned from, but an allow-listed slow command can still look like your yes. Re-run `personify init` once so Cursor also reports failed commands.
 
 ## What it never decides for you
 

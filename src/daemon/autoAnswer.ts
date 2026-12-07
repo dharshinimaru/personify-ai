@@ -18,7 +18,7 @@
  */
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { AgentEvent, AutonomySetting, DecisionType, RedLine } from "../shared/schema.js";
+import type { AgentEvent, AgentName, AutonomySetting, DecisionType, RedLine } from "../shared/schema.js";
 import { classify } from "../ingest/decisions.js";
 import { ece } from "../core/calibration/metrics.js";
 import { credentialEscalation } from "../engine/gate.js";
@@ -80,6 +80,8 @@ export interface PermissionRecord {
   mode?: string;
   /** Repo name, so trust can be earned per repo. Absent on older and replayed records. */
   repo?: string;
+  /** The agent that asked. Absent = Claude Code. */
+  agent?: AgentName;
 }
 
 /** Records of one repo only (for per-repo readiness). */
@@ -167,14 +169,15 @@ export function appendRecord(dir: string, rec: PermissionRecord): void {
   if (lines.length > MAX_LINES) writeFileSync(path, `${lines.slice(-MAX_LINES / 2).join("\n")}\n`, { mode: 0o600 });
 }
 
-export function readRecords(dir: string): PermissionRecord[] {
+/** One agent's records: readiness in one agent never counts toward another. */
+export function readRecords(dir: string, agent: AgentName = "claude_code"): PermissionRecord[] {
   try {
     const out: PermissionRecord[] = [];
     for (const l of readFileSync(logPath(dir), "utf8").split("\n")) {
       if (!l.trim()) continue;
       try {
         const r = JSON.parse(l) as PermissionRecord;
-        if (typeof r.type === "string" && typeof r.p === "number" && typeof r.threshold === "number") out.push(r);
+        if (typeof r.type === "string" && typeof r.p === "number" && typeof r.threshold === "number" && (r.agent ?? "claude_code") === agent) out.push(r);
       } catch {
         /* skip a torn line */
       }
@@ -295,7 +298,12 @@ export function setMode(store: AutonomyStore, type: DecisionType, mode: Autonomy
 }
 
 export const READY_TITLE = "Personify is ready";
-export const readyNotice = (s: TypeStatus): string => `It matched your last ${s.streak} answers. Turn it on: personify auto on ${autoName(s.type)}`;
+export const readyNotice = (s: TypeStatus, agent: AgentName = "claude_code"): string =>
+  agent === "claude_code"
+    ? `It matched your last ${s.streak} answers. Turn it on: personify auto on ${autoName(s.type)}`
+    : `It matched your last ${s.streak} answers in ${agent === "cursor" ? "Cursor" : "Codex"}. Turn it on: personify auto on ${autoName(s.type)} --agent ${agent}`;
+
+const offerKey = (type: DecisionType, agent: AgentName): string => (agent === "claude_code" ? type : `${type}@${agent}`);
 
 /** Types that are READY, still only watched, and not yet offered. Marks them offered. */
 export function takeNewOffers(
@@ -304,6 +312,9 @@ export function takeNewOffers(
   records: PermissionRecord[],
   /** The bar for a type (lower where your agent settings already allow it). */
   gates: (type: DecisionType) => Gates = () => PROMOTION,
+  /** `records` are this agent's. `stillOff` says a type isn't switched on there yet. */
+  agent: AgentName = "claude_code",
+  stillOff: (type: DecisionType) => boolean = (t) => modeOf(store, t) === "shadow",
 ): TypeStatus[] {
   const path = join(dir, OFFERS_FILE);
   let offered: Record<string, string> = {};
@@ -312,9 +323,9 @@ export function takeNewOffers(
   } catch {
     offered = {};
   }
-  const fresh = [...new Set(records.map((r) => r.type))].sort().map((t) => promotionStatus(records, t, gates(t))).filter((s) => s.ready && modeOf(store, s.type) === "shadow" && !offered[s.type]);
+  const fresh = [...new Set(records.map((r) => r.type))].sort().map((t) => promotionStatus(records, t, gates(t))).filter((s) => s.ready && stillOff(s.type) && !offered[offerKey(s.type, agent)]);
   if (fresh.length) {
-    for (const s of fresh) offered[s.type] = new Date().toISOString();
+    for (const s of fresh) offered[offerKey(s.type, agent)] = new Date().toISOString();
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     writeFileSync(path, JSON.stringify(offered), { mode: 0o600 });
   }
@@ -322,11 +333,11 @@ export function takeNewOffers(
 }
 
 /** Forget that a type was offered (after it is paused), so it can be offered again once it re-earns READY. */
-export function clearOffer(dir: string, type: DecisionType): void {
+export function clearOffer(dir: string, type: DecisionType, agent: AgentName = "claude_code"): void {
   const path = join(dir, OFFERS_FILE);
   try {
     const offered = JSON.parse(readFileSync(path, "utf8")) as Record<string, string>;
-    delete offered[type];
+    delete offered[offerKey(type, agent)];
     writeFileSync(path, JSON.stringify(offered), { mode: 0o600 });
   } catch {
     /* nothing offered yet */

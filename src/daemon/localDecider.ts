@@ -12,7 +12,7 @@
 import { randomInt } from "node:crypto";
 import type { CalibrationKey, DecideRequest, DecideResponse, DialLevel, RawScore, ReportOutcomeRequest, ReportOutcomeResponse } from "../shared/decision.js";
 import { DIAL_THRESHOLDS } from "../shared/decision.js";
-import type { DecisionType } from "../shared/schema.js";
+import type { AgentName, CalibrationPoint, DecisionType } from "../shared/schema.js";
 import { HierarchicalCalibrator } from "../core/calibration/index.js";
 import { checkRefusal } from "../core/engine/refusal.js";
 import { buildWhy, chosenLabel } from "../core/engine/why.js";
@@ -25,6 +25,7 @@ import { P_MAX, type ScoringEngine } from "./localScoring.js";
 import type { DogfoodClient } from "./dogfood.js";
 
 const MAX_REMEMBERED = 500;
+type AgentPoint = CalibrationPoint & { agent?: AgentName };
 const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
 /** Time-ordered 26-char id (10 chars of ms timestamp + 16 random chars). */
@@ -46,6 +47,8 @@ export interface LocalDeciderOptions {
   calibrator?: HierarchicalCalibrator;
   /** The user's own history per action; blended into every yes/no score (never for destructive types). */
   prior?: ActionPrior;
+  /** Calibration is kept per agent. Default Claude Code. */
+  agent?: AgentName;
 }
 
 interface Remembered {
@@ -84,7 +87,8 @@ export class LocalDecider implements DogfoodClient {
 
   /** Rebuilds calibration by replaying stored points in time order. Never refits on a timer. */
   private async rebuild(): Promise<void> {
-    const pts = this.o.store.listCalibrationPoints();
+    const agent = this.o.agent ?? "claude_code";
+    const pts = (this.o.store.listCalibrationPoints() as AgentPoint[]).filter((p) => (p.agent ?? "claude_code") === agent);
     const ordered = pts.map((p, i) => ({ p, i })).sort((a, b) => a.p.timestamp.localeCompare(b.p.timestamp) || a.i - b.i);
     for (const { p } of ordered) await this.calibrator.observe(LOCAL_KEY, { type: "noul", p: p.rawConfidence }, p.correct);
     await this.calibrator.refitPriors();
@@ -182,7 +186,8 @@ export class LocalDecider implements DogfoodClient {
       if (truth === null) continue;
       await this.calibrator.observe(LOCAL_KEY, raw, truth);
       if (!(truth && m.notUserYes)) this.o.prior?.observe(m.key, truth);
-      this.o.store.insertCalibrationPoint({ decisionType: m.type, rawConfidence: raw.p, correct: truth, timestamp: this.now().toISOString() });
+      const point: AgentPoint = { decisionType: m.type, rawConfidence: raw.p, correct: truth, timestamp: this.now().toISOString(), ...(this.o.agent && this.o.agent !== "claude_code" ? { agent: this.o.agent } : {}) };
+      this.o.store.insertCalibrationPoint(point);
       applied = true;
     }
     this.remembered.delete(req.decision_id);

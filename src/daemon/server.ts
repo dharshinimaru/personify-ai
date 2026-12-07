@@ -8,7 +8,8 @@ import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { DEFAULT_PORT, type EventRequest, type EventResponse, type HealthResponse } from "../shared/api.js";
-import type { AgentEvent, HookAction } from "../shared/schema.js";
+import type { AgentEvent, AgentName, DecisionType, HookAction } from "../shared/schema.js";
+import { AGENT_NAMES, canonicalPermission, permissionModeKey } from "./agents.js";
 import { openStore, personifyHome, type Store } from "./store.js";
 import { isOptedOut } from "./optOut.js";
 import { normalizeClaudeCode } from "./normalize/claudeCode.js";
@@ -145,7 +146,13 @@ async function handleCursor(req: EventRequest, store: Store | undefined, deps: H
   } catch {
     consumed = false;
   }
-  if (!consumed) return formatCursor(req.nativeEvent, await decide(event, req, deps, store));
+  const started = Date.now();
+  if (!consumed) {
+    const action = await decide(event, req, deps, store);
+    const answer = await otherAgentPermission(event, req, action, store, deps, started);
+    return formatCursor(req.nativeEvent, answer ?? action);
+  }
+  await otherAgentPermission(event, req, { action: "allow" }, store, deps, started);
 
   let out: EventResponse = NOOP;
   try {
@@ -167,7 +174,7 @@ async function handleCursor(req: EventRequest, store: Store | undefined, deps: H
   return out;
 }
 
-/** Codex is watch-only: events are opt-out checked, stored and scored, but the answer is always allow. */
+/** Codex: events are opt-out checked, stored and scored. The only thing ever said back is "allow" to a prompt. */
 async function handleCodex(req: EventRequest, store: Store | undefined, deps: HandleDeps): Promise<EventResponse> {
   const event = normalizeCodex(req.nativeEvent, req.payload);
   if (!event) return NOOP;
@@ -177,22 +184,24 @@ async function handleCodex(req: EventRequest, store: Store | undefined, deps: Ha
   } catch {
     // storage failure must not affect the response
   }
-  return formatCodex(req.nativeEvent, await decide(event, req, deps, store));
+  const started = Date.now();
+  const action = await decide(event, req, deps, store);
+  const answer = await otherAgentPermission(event, req, action, store, deps, started);
+  return formatCodex(req.nativeEvent, answer ?? action);
 }
 
 const LOCAL_USER = "local"; // the CLI's USER_ID (cli/init.ts); the daemon store holds one user
 /** Past this much time spent in the engine, skip the live decide so the hook stays within its deadline. */
 const AUTO_BUDGET_MS = 2500;
 
-/** The decision type when this Claude Code permission prompt may be auto-answered, else null. */
+/** The decision type when this permission prompt may be auto-answered, else null. */
 export function autoCandidate(event: AgentEvent, payload: unknown, store: Store | undefined, deps: HandleDeps): string | null {
   try {
     if (!store || !deps.dogfood || event.kind !== "permission_request" || !event.tool) return null;
     if (event.tool.name === "AskUserQuestion") return null; // "allow" would not answer it
     const type = permissionType(event);
     const repo = repoFromCwd(event.cwd, event.repo).repo;
-    const here = store.listBehaviourModes().find((m) => m.name === `permission:${type}` && m.repo === repo);
-    if (modeOf(store, type) !== "auto" && here?.mode !== "auto") return null;
+    if (!isOn(store, event.agent, type, repo)) return null;
     if (trustLevel(store, type, repo) === "always_me") return null;
     const p = payload as Record<string, unknown> | null;
     const raw = p && typeof p.tool_input === "object" && p.tool_input !== null ? (p.tool_input as Record<string, unknown>) : undefined;
@@ -203,6 +212,45 @@ export function autoCandidate(event: AgentEvent, payload: unknown, store: Store 
   } catch {
     return null;
   }
+}
+
+/** Did you turn this kind on, for this agent, here? */
+export function isOn(store: Store, agent: AgentName, type: DecisionType, repo?: string): boolean {
+  const modes = store.listBehaviourModes().filter((m) => m.name === permissionModeKey(agent, type));
+  if (repo && modes.some((m) => m.repo === repo && m.mode === "auto")) return true;
+  return agent === "claude_code" ? modeOf(store, type) === "auto" : modes.some((m) => m.repo === "" && m.mode === "auto");
+}
+
+/**
+ * A Cursor or Codex prompt, through the same path as Claude Code's: answered "allow" when you turned
+ * the kind on and it is sure, else watched. Returns the answer to send, or null to say nothing.
+ * `action` is what the engine already decided: anything but "allow" means it is not yours to answer.
+ */
+async function otherAgentPermission(raw: AgentEvent, req: EventRequest, action: HookAction, store: Store | undefined, deps: HandleDeps, started: number): Promise<HookAction | null> {
+  try {
+    const tracker = deps.dogfood?.others?.[raw.agent];
+    if (!tracker) return null;
+    const c = canonicalPermission(raw, req.payload, req.nativeEvent);
+    if (!c) return null;
+    const { event, payload } = c;
+    // A red-line hold or a block is not the user's "no": learn nothing from this prompt.
+    if (event.kind === "permission_request" && action.action !== "allow") return null;
+    const autoType = autoCandidate(event, payload, store, { ...deps, dogfood: tracker });
+    if (autoType && Date.now() - started < AUTO_BUDGET_MS) {
+      if (await tracker.answerPermission(event, payload)) {
+        deps.log?.(`auto-answered permission type=${autoType} agent=${raw.agent}`);
+        noteAnswered(store!);
+        return { action: "answer", answer: "allow", decisionId: "auto" };
+      }
+      return null; // the live decide recorded the prompt; you answer it
+    }
+    // Sandboxed Cursor commands run without asking anyone, so they teach nothing.
+    if (raw.agent === "cursor" && event.kind === "permission_request" && payload.permission_mode !== "default") return null;
+    tracker.observe(event, payload, req.nativeEvent);
+  } catch {
+    deps.log?.(`permission path failed agent=${raw.agent}`);
+  }
+  return null;
 }
 
 const NOTIFIED = "away_notified_for";
@@ -325,24 +373,26 @@ export function onPermissionRecord(rec: PermissionRecord, dir: string | null, st
   try {
     if (!dir) return;
     const desktop = store.getSettings(LOCAL_USER)?.escalation.desktop !== false;
-    const label = TYPE_LABEL[rec.type] ?? rec.type;
+    const agent = rec.agent ?? "claude_code";
+    const label = `${TYPE_LABEL[rec.type] ?? rec.type}${agent === "claude_code" ? "" : ` in ${AGENT_NAMES[agent]}`}`;
     if (rec.auto && rec.outcome !== "accepted") {
-      const name = `permission:${rec.type}`;
+      const name = permissionModeKey(agent, rec.type);
       const repos = store.listBehaviourModes().filter((m) => m.name === name && m.mode === "auto");
       for (const m of repos) store.setBehaviourMode(name, m.repo, "shadow");
-      if (modeOf(store, rec.type) === "auto" || repos.length) {
-        setMode(store, rec.type, "shadow");
-        clearOffer(dir, rec.type);
+      if ((agent === "claude_code" && modeOf(store, rec.type) === "auto") || repos.length) {
+        if (agent === "claude_code") setMode(store, rec.type, "shadow");
+        clearOffer(dir, rec.type, agent);
         log?.(`auto paused type=${rec.type}`);
         if (desktop) void notifier.desktop("personify", `Stopped answering ${label} for you after you undid one. It will ask again once it earns it back.`).catch(() => undefined);
       }
       return;
     }
     if (rec.live) return;
-    for (const s of takeNewOffers(dir, store, readRecords(dir), (t) => gatesFor(trustLevel(store, t)))) {
+    const stillOff = (t: DecisionType): boolean => !isOn(store, agent, t);
+    for (const s of takeNewOffers(dir, store, readRecords(dir, agent), (t) => gatesFor(trustLevel(store, t)), agent, stillOff)) {
       if (trustLevel(store, s.type) === "always_me") continue;
       log?.(`auto offer type=${s.type}`);
-      if (desktop) void notifier.desktop(READY_TITLE, readyNotice(s)).catch(() => undefined);
+      if (desktop) void notifier.desktop(READY_TITLE, readyNotice(s, agent)).catch(() => undefined);
     }
   } catch {
     log?.("auto: record hook failed");

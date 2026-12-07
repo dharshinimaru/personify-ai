@@ -18,7 +18,8 @@
  */
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { AgentEvent, DecisionType } from "../shared/schema.js";
+import type { AgentEvent, AgentName, DecisionType } from "../shared/schema.js";
+import { MIN_HUMAN_MS } from "./agents.js";
 import type { DecideRequest, DecideResponse, ReportOutcomeRequest, ReportOutcomeResponse } from "../shared/decision.js";
 import {
   askDecision,
@@ -71,6 +72,8 @@ export interface DogfoodOptions {
    * (engine/behaviour), and a second model call per stop would only slow it down.
    */
   permissionsOnly?: boolean;
+  /** Which agent's prompts this tracker follows. Default Claude Code. */
+  agentName?: AgentName;
 }
 
 const PENDING_TTL_MS = 30 * 60_000;
@@ -141,6 +144,14 @@ export class Dogfood {
   /** Called after each permission-log record is written (the daemon uses it for offers and pausing). */
   onPermissionRecord(fn: (rec: PermissionRecord) => void): void {
     this.recordListener = fn;
+    for (const other of Object.values(this.others)) other.onPermissionRecord(fn);
+  }
+
+  /** Cursor and Codex: their own prior, calibration and pending prompts. */
+  readonly others: Partial<Record<AgentName, Dogfood>> = {};
+
+  get agentName(): AgentName {
+    return this.o.agentName ?? "claude_code";
   }
 
   /** Where the permission log lives, or null when logging is off. */
@@ -156,7 +167,7 @@ export class Dogfood {
   /** Never throws, never awaits: safe to call from the hook path. */
   observe(event: AgentEvent, payload: unknown, nativeEvent?: string): void {
     try {
-      if (event.agent !== "claude_code") return;
+      if (event.agent !== this.agentName) return;
       this.handle(event, rec(payload), nativeEvent);
     } catch {
       this.o.log?.("dogfood: observe error");
@@ -241,6 +252,13 @@ export class Dogfood {
     }
   }
 
+  /** Cursor runs some commands without asking anyone: those are not the user's yes. */
+  private ranUnasked(pend: Pending, p: Record<string, unknown>): boolean {
+    if (this.agentName !== "cursor" || pend.auto) return false;
+    const ran = typeof p.duration_ms === "number" ? p.duration_ms : 0;
+    return this.now() - pend.at - ran < MIN_HUMAN_MS;
+  }
+
   private afterTool(event: AgentEvent, p: Record<string, unknown>, s: Session): void {
     const tool = event.tool;
     if (!tool) return;
@@ -265,6 +283,7 @@ export class Dogfood {
     if (idx < 0) return;
     const [pend] = s.pending.splice(idx, 1);
     if (!pend) return;
+    if (pend.kind === "permission" && !event.interrupted && this.ranUnasked(pend, p)) return;
     if (pend.kind === "permission") {
       // Older prompts for this tool that were never run, while a later one was asked and ran: the agent
       // moved past them, so the user refused them. (Answered-for-the-user ones will still run.)
@@ -381,7 +400,7 @@ export class Dogfood {
    */
   async answerPermission(event: AgentEvent, payload: unknown, timeoutMs = LIVE_TIMEOUT_MS): Promise<boolean> {
     try {
-      if (event.agent !== "claude_code" || !event.tool || event.kind !== "permission_request") return false;
+      if (event.agent !== this.agentName || !event.tool || event.kind !== "permission_request") return false;
       if (event.tool.name === "AskUserQuestion") return false;
       const s = this.session(event.sessionId);
       const f = permissionDecision(event, rec(payload).permission_mode, this.facts(s));
@@ -435,6 +454,7 @@ export class Dogfood {
         const record: PermissionRecord = {
           ts, type: p.type!, tool: p.tool!.slice(0, 64), ...(p.what ? { what: p.what } : {}), p: a.value, threshold: r.threshold, ...((r as { held?: boolean }).held ? { held: true } : {}),
           outcome: outcome as PermissionOutcome, live: p.live === true, ...(p.auto ? { auto: true } : {}), ...(p.mode ? { mode: p.mode } : {}), ...(p.repo ? { repo: p.repo } : {}),
+          ...(this.agentName !== "claude_code" ? { agent: this.agentName } : {}),
         };
         appendRecord(lg.dir, record);
         lg.onRecord?.(record);
@@ -483,15 +503,22 @@ export function loadDogfood(
     if (!opts.store) return null;
     const store = opts.store;
     const engine = opts.engine ?? new OllamaScoringEngine(createLocalLlm(resolveLocalLlmConfig({ dir, env: opts.env })));
-    // The user's own answers per action: history decisions plus live answers from the permission log.
-    const prior = priorFromLog(readRecords(dir), priorFromDecisions(store.listDecisions()));
-    const client = new LocalDecider({
-      engine,
-      store,
-      prior,
-      rules: (type) => store.listRules({ activeOnly: true }).filter((r) => r.decisionType === type).map((r) => r.text),
-    });
-    return new Dogfood({ client, user: "local", agent: "agt_claude_code", log: opts.log, permissionLog: { dir, onRecord: opts.onRecord }, permissionsOnly: true });
+    const tracker = (agentName: AgentName): Dogfood => {
+      // The user's own answers per action in this agent. Past history is Claude Code's, so only it starts with one.
+      const prior = priorFromLog(readRecords(dir, agentName), agentName === "claude_code" ? priorFromDecisions(store.listDecisions()) : undefined);
+      const client = new LocalDecider({
+        engine,
+        store,
+        prior,
+        agent: agentName,
+        rules: (type) => store.listRules({ activeOnly: true }).filter((r) => r.decisionType === type).map((r) => r.text),
+      });
+      return new Dogfood({ client, user: "local", agent: `agt_${agentName}`, agentName, log: opts.log, permissionLog: { dir, onRecord: opts.onRecord }, permissionsOnly: true });
+    };
+    const claude = tracker("claude_code");
+    claude.others.cursor = tracker("cursor");
+    claude.others.codex = tracker("codex");
+    return claude;
   } catch {
     return null;
   }

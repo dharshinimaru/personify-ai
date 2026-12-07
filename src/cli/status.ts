@@ -13,6 +13,7 @@ import { realDaemon, type DaemonControl } from "./daemonControl.js";
 import { AGENT_LABEL, hooksInstalled } from "./hooksState.js";
 import { progressBlock } from "./progressBlock.js";
 import { behaviourStateLines } from "./behaviourLines.js";
+import { otherAgentLines } from "./auto.js";
 import { resolveLocalLlmConfig } from "../engine/localLlm.js";
 import { startsAtLogin } from "./loginItem.js";
 import { autoName, MAX_ECE, NEVER_AUTO, TYPE_LABEL, PROMOTION, promotionStatus, readRecords, type TypeStatus } from "../daemon/autoAnswer.js";
@@ -85,6 +86,8 @@ export async function statusLines(env: CliEnv, daemon: DaemonControl = realDaemo
         lines.push(`      ${NEVER_AUTO.has(type) ? "always asks you" : `so far: ${progressLine(promotionStatus(records, type))}`}`);
       }
     }
+
+    lines.push(...otherAgentLines(env, store));
 
     lines.push("", "  Deciding as you (Claude Code only; nothing happens until you turn one on)", ...behaviourStateLines(store));
 

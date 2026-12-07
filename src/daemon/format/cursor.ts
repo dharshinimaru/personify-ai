@@ -55,6 +55,10 @@ export function format(nativeEvent: string, action: HookAction): NativeHookOutpu
       case "beforeShellExecution":
       case "beforeMCPExecution":
       case "beforeReadFile": {
+        // A permission prompt Personify answers for you (only for a kind you turned on).
+        if (action.action === "answer" && action.answer === "allow" && action.decisionId === "auto" && (nativeEvent === "beforeShellExecution" || nativeEvent === "beforeMCPExecution")) {
+          return json({ permission: "allow" });
+        }
         if (action.action === "deny" && nonEmpty(action.reason)) {
           return json(permissionBody(nativeEvent, "deny", action.reason));
         }
