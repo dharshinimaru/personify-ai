@@ -6,6 +6,7 @@ import { existsSync } from "node:fs";
 import { openSnapshotStore, openStore } from "../daemon/store.js";
 import { awayMinutes, awayModeOn, awaySince, lastStretch, setAwayMinutes, setAwayMode } from "../daemon/away.js";
 import { awaySummary, renderAway } from "../daemon/awayReport.js";
+import { rework, reworkLine } from "../engine/behaviour/workLive.js";
 import type { CliEnv } from "./env.js";
 
 const NOTHING = { lines: ["Nothing here yet. Run `personify init`."], code: 1 };
@@ -52,7 +53,7 @@ export function reportCommand(args: string[], env: CliEnv, now: Date = new Date(
         : hours === undefined && stretch
           ? [stretch.from, stretch.to, `your last time away (${when(stretch.from)} to ${when(stretch.to)} UTC)`]
           : [new Date(now.getTime() - (hours ?? 24) * 3_600_000).toISOString(), now.toISOString(), `the last ${hours ?? 24} hours (times in UTC)`];
-    return { lines: ["personify report", "", `  While you were away: ${title}`, "", ...renderAway(awaySummary(store, env.personifyDir, from, to))], code: 0 };
+    return { lines: ["personify report", "", `  While you were away: ${title}`, "", ...renderAway(awaySummary(store, env.personifyDir, from, to)), "", `  ${reworkLine(rework(store.listWork(), now.getTime()))}`], code: 0 };
   } finally {
     store.close();
   }

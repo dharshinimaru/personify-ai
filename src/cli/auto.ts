@@ -19,7 +19,7 @@ import { allStatuses, autoName, clearOffer, inRepo, modeOf, NEVER_AUTO, promotio
 import { gatesFor, trustLevel } from "../daemon/trust.js";
 import type { AgentName, DecisionType } from "../shared/schema.js";
 import { AGENT_NAMES, AGENTS, permissionModeKey } from "../daemon/agents.js";
-import { WORK_KEY } from "../engine/behaviour/work.js";
+import { WORK_KEY, workStatus } from "../engine/behaviour/work.js";
 import { DECISION_TYPES } from "./init.js";
 import type { CliEnv } from "./env.js";
 
@@ -64,8 +64,9 @@ export function autoStatusLines(env: CliEnv): string[] {
       "",
       "  Deciding as you (Claude Code only). The same gates, plus calibration error under 0.05.",
       ...behaviourStateLines(store),
+      workStateLine(store),
       "",
-      `  Names: ${BEHAVIOUR_KEYS.join(", ")}. Add --repo <name> to switch one repo.`,
+      `  Names: ${[...BEHAVIOUR_KEYS, WORK_KEY].join(", ")}. Add --repo <name> to switch one repo.`,
       "  Never decided for you: credential access, your red lines, destructive actions, anything that spends money,",
       "  sends messages or touches external services, and questions that add work.",
       "  If you stop or correct something it did, that type goes back to asking you.",
@@ -152,6 +153,7 @@ export function autoCommand(args: string[], env: CliEnv): { lines: string[]; cod
   if (!sub || sub === "status") return { lines: autoStatusLines(env), code: 0 };
   const usage = { lines: [`usage: personify auto [on <type> [--repo <name>]|off [<type>]]`, `  types: ${[...DECISION_TYPES.map(autoName), ...BEHAVIOUR_KEYS].join(", ")}`], code: 1 };
   const behaviour = target && parseBehaviourKey(target) ? target : undefined;
+  if (target === WORK_KEY && (sub === "on" || sub === "off") && !(at >= 0 && !repo)) return workSwitch(env, sub, repo);
   if ((sub !== "on" && sub !== "off") || (at >= 0 && (!repo || target === "--all"))) return usage;
   if (!existsSync(env.dbPath)) return { lines: ["Nothing here yet. Run `personify init`."], code: 1 };
 
@@ -205,6 +207,42 @@ export function autoCommand(args: string[], env: CliEnv): { lines: string[]; cod
   } finally {
     store.close();
   }
+}
+
+/** The check on the agent's changes: same gates as the other behaviours. */
+function workSwitch(env: CliEnv, sub: "on" | "off", repo?: string): { lines: string[]; code: number } {
+  if (!existsSync(env.dbPath)) return { lines: ["Nothing here yet. Run `personify init`."], code: 1 };
+  const store = openStore(env.dbPath);
+  try {
+    const what = `the work check${repo ? ` in ${repo}` : ""}`;
+    if (sub === "off") {
+      const on = store.listBehaviourModes().filter((m) => m.name === WORK_KEY && m.mode === "auto" && (!repo || m.repo === repo));
+      for (const m of on) store.setBehaviourMode(WORK_KEY, m.repo, "shadow");
+      if (repo) store.setBehaviourMode(WORK_KEY, repo, "shadow");
+      return { lines: [on.length || repo ? `Off: ${what}. personify will only watch.` : "Nothing was on."], code: 0 };
+    }
+    const s = workStatus(store, repo);
+    if (!s.ready) return { lines: [`Not ready for ${what} yet: ${missingWords(s)}.`, "Run `personify auto` to see progress."], code: 1 };
+    store.setBehaviourMode(WORK_KEY, repo ?? "", "auto");
+    return {
+      lines: [
+        `On: ${what} (right ${s.rightWhenActing} of ${s.wouldAct} times it was sure; calibration error ${s.ece?.toFixed(3) ?? "n/a"}).`,
+        "After a turn that changed files, it may send the agent back once with your reason. Tell the agent to undo that and it turns itself off.",
+        `Turn off any time: personify auto off ${WORK_KEY}${repo ? ` --repo ${repo}` : ""}`,
+      ],
+      code: 0,
+    };
+  } finally {
+    store.close();
+  }
+}
+
+export function workStateLine(store: Store): string {
+  const s = workStatus(store);
+  const on = store.listBehaviourModes().some((m) => m.name === WORK_KEY && m.mode === "auto");
+  const right = s.precision === null ? "n/a" : `${Math.round(s.precision * 100)}%`;
+  const num = (x: number | null): string => (x === null ? "n/a" : x.toFixed(3));
+  return `    ${"judging changes (work_check)".padEnd(32)} ${on ? "ON " : "off"}  ${s.labelled} guessed and checked, right ${right}, Brier ${num(s.brier)}, ECE ${num(s.ece)}${s.ready && !on ? "  READY: `personify auto on work_check`" : ""}`;
 }
 
 function behaviourSwitch(store: Store, sub: "on" | "off", name: string, repo?: string): { lines: string[]; code: number } {

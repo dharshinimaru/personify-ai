@@ -10,7 +10,7 @@ import { createLocalLlm, resolveLocalLlmConfig } from "../engine/localLlm.js";
 import { OllamaScoringEngine, type ScoringEngine } from "../daemon/localScoring.js";
 import type { LlmClient } from "../engine/llm.js";
 import { extractDecisionsBySession } from "../ingest/decisions.js";
-import { workFromHistory } from "../ingest/workLabels.js";
+import { saveWorkHistory } from "./workHistory.js";
 import type { SessionHistory } from "../ingest/episodes.js";
 import { loadHistory, parseHistoryTurns } from "./history.js";
 import { runEval } from "./evalCore.js";
@@ -30,21 +30,6 @@ export interface EvalDeps {
 }
 
 const USAGE = "usage: personify eval [--limit N] [--dry-run] [--json <file>]";
-
-/** Keeps the record of past turns that changed files, for the rework line. Live records are not touched. */
-export function saveWorkHistory(store: ReturnType<typeof openStore>, history: SessionHistory[]): number {
-  const records = workFromHistory(history);
-  const live = new Set(store.listWork().filter((r) => !r.source).map((r) => r.sessionId));
-  let n = 0;
-  for (const r of records) {
-    // A session already watched live has its own records: don't count its turns twice.
-    if (live.has(r.sessionId)) continue;
-    const prior = store.getWork(r.id);
-    store.upsertWork({ ...r, ...(prior?.p !== undefined ? { p: prior.p, raw: prior.raw!, threshold: prior.threshold! } : {}) });
-    n++;
-  }
-  return n;
-}
 
 export async function evalCommand(args: string[], env: CliEnv, deps: EvalDeps = {}): Promise<{ code: number; lines: string[] }> {
   const value = (flag: string): string | undefined => (args.includes(flag) ? args[args.indexOf(flag) + 1] : undefined);

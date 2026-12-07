@@ -13,6 +13,8 @@ Works with **Claude Code**, **Cursor** and **Codex**.
 3. **Earn.** Each kind of decision becomes *ready* only when it has seen at least 50 of your answers, would have acted at least 20 times, was right on at least 90% of those, has 10 cases you decided live, and none of the last 10 were wrong. It also needs a calibration error under 0.05: "90% sure" has to mean right 9 times in 10.
 4. **Act.** You turn a ready one on with `personify auto on <type>` (add `--repo <name>` for one repo). Stop, correct or reverse something it did, and that type goes straight back to asking you. A type you turned on stays on if its calibration slips later; `personify status` warns you instead.
 
+`personify status` also shows your **rework rate**: the share of agent turns that changed files which you then edited or reverted, this week against the four weeks before.
+
 It also notices when you change a file right after the agent edited it. It keeps the path and a count, never the content. The same kind of rewrite three times becomes a proposed rule. (Formatters that rewrite files can look the same.)
 
 ### What it can decide
@@ -23,8 +25,9 @@ It also notices when you change a file right after the agent edited it. It keeps
 | **The agent's questions** (`question:<category>`) | guesses which option you'd pick | answers the agent with your usual choice and says what that's based on |
 | **Work you'd reject** (`objection:<category>`) | scores each edit or command | stops it before it happens and quotes your rule |
 | **Your idea of done** (`done_ness`) | scores each "done" | sends the agent back once, with your rules for finished work |
+| **The agent's changes** (`work_check`) | after a turn that changed files, scores whether you'd edit or revert them | sends the agent back once, with your record for those folders and your rules |
 
-The last three work with Claude Code only. It only stops work or sends a "done" back when it can quote a rule of yours, and never twice for the same thing. A separate checklist from your "done means" rules still asks the agent to verify once before finishing.
+The last four act in Claude Code only. It only stops work or sends a "done" back when it can quote a rule of yours, and never twice for the same thing. It sends changes back only for folders where you have edited or reverted the agent's work at least three times. A separate checklist from your "done means" rules still asks the agent to verify once before finishing.
 
 ### While you're away
 

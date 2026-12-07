@@ -6,7 +6,7 @@ import type { Store } from "../daemon/store.js";
 const num = (x: number | null): string => (x === null ? "n/a" : x.toFixed(3));
 
 /** The permission gates talk about prompts; these are cases of any kind. */
-export const missingWords = (s: BehaviourStatus): string => s.missing.join(", ").replace(/answered prompts/g, "checked cases").replace(/live prompts/g, "live cases");
+export const missingWords = (s: Pick<BehaviourStatus, "missing">): string => s.missing.join(", ").replace(/answered prompts/g, "checked cases").replace(/live prompts/g, "live cases");
 
 export function behaviourStateLines(store: Store): string[] {
   const lines: string[] = [];

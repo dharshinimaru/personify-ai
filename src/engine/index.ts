@@ -39,6 +39,7 @@ import { changedPath, changesSomething, describeChange, objectionCategory, objec
 import { rewriteNote } from "../ingest/rewrites.js";
 import { answerReason, neverAnswerReason, pastAnswers, questionCategory, questionFromText, questionsFromTool, scoreQuestion, type AgentQuestion } from "./behaviour/question.js";
 import { recordTurnFeedback, stampAgentFiles } from "./turnFeedback.js";
+import { labelWork, markSentBack, openWork, type WorkStop } from "./behaviour/workLive.js";
 
 export interface EngineDeps {
   store: Store;
@@ -179,6 +180,28 @@ const acted = (d: EngineDeps, id: string, reason: string): void => void saveScor
 const alreadyActed = (d: EngineDeps, sessionId: string, behaviour: BehaviourKind): BehaviourRecord[] =>
   d.store.listBehaviour({ sessionId, behaviour }).filter((r) => r.auto && r.outcome === "pending");
 const name = (d: EngineDeps): string => d.name ?? userName();
+
+// ─── the work itself ───────────────────────────────────────────────────
+
+function workStop(d: EngineDeps, event: AgentEvent, input: Record<string, unknown>, info: RepoInfo, isAsk: boolean): WorkStop | null {
+  try {
+    const engine = d.scoring ?? (d.llm ? new OllamaScoringEngine(d.llm) : undefined);
+    const work = openWork(d.store, event, input, info.root, engine, name(d), isAsk);
+    if (work) void track(work.verdict.catch(() => undefined));
+    return work;
+  } catch {
+    return null;
+  }
+}
+
+/** One block per stop: the work check's reason joins whatever the done check already says. */
+async function withWork(d: EngineDeps, action: HookAction, work: WorkStop | null): Promise<HookAction> {
+  if (!work?.mayAct) return action;
+  const reason = await within(work.verdict, d.deadlineMs ?? 3000);
+  if (!reason) return action;
+  markSentBack(d.store, work.record.id, reason);
+  return { action: "deny", reason: action.action === "deny" ? `${action.reason}\n\n${reason}` : reason };
+}
 
 // ─── done check ────────────────────────────────────────────────────────
 
@@ -348,6 +371,7 @@ export async function handle(rawEvent: AgentEvent, raw: unknown): Promise<HookAc
         try {
           const rewritten = recordTurnFeedback(d.store, event, input.prompt, info.root);
           labelOnPrompt(d.store, event.sessionId, input.prompt, rewritten);
+          labelWork(d.store, event.sessionId, input.prompt, rewritten);
         } catch {
           /* labels are best-effort */
         }
@@ -364,7 +388,8 @@ export async function handle(rawEvent: AgentEvent, raw: unknown): Promise<HookAc
         // A stop that is the agent asking the user something is not a done claim.
         const isAsk = msg !== undefined && /\?[\s"'`)\]*_]*$/.test(msg.trimEnd());
         const summary = msg === undefined ? undefined : redactSummary(msg, 400);
-        if (!isAsk) return await onDoneClaim(d, event, input, info, summary);
+        const work = workStop(d, event, input, info, isAsk);
+        if (!isAsk) return await withWork(d, await onDoneClaim(d, event, input, info, summary), work);
         const stopHookActive = input.stop_hook_active === true;
         void shadow(d, event, features(d, event, { stopHookActive, blocked: false, isAsk }), summary, { score: false });
         const q = questionFromText(msg!);

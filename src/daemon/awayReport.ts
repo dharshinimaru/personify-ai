@@ -25,6 +25,8 @@ export function awaySummary(store: Store, dir: string | null, from: string, to: 
   const records = dir ? readRecords(dir) : [];
   const reversed = (outcome: string): string => (outcome === "undone" || outcome === "rejected" ? " (you reversed this)" : "");
 
+  const sentWork = store.listWork({ since: from }).filter((r) => r.auto && within(r.ts));
+
   const decided: string[] = [];
   for (const r of acted.filter((x) => x.behaviour === "question")) {
     decided.push(`${when(r.ts)}  Answered "${r.question ?? "a question"}": ${r.choice ?? "?"}${r.evidence ? ` (${r.evidence})` : ""}${reversed(r.outcome)}`);
@@ -46,7 +48,8 @@ export function awaySummary(store: Store, dir: string | null, from: string, to: 
 
   const caught = acted
     .filter((r) => r.behaviour !== "question")
-    .map((r) => `${when(r.ts)}  ${r.behaviour === "done" ? "Said done too early" : `Stopped ${r.what ?? "a change"}`}: ${r.reason ?? ""}${reversed(r.outcome)}`);
+    .map((r) => `${when(r.ts)}  ${r.behaviour === "done" ? "Said done too early" : `Stopped ${r.what ?? "a change"}`}: ${r.reason ?? ""}${reversed(r.outcome)}`)
+    .concat(sentWork.map((r) => `${when(r.ts)}  Sent a change back (${r.summary}): ${r.reason ?? ""}${r.reversed ? " (you reversed this)" : ""}`));
 
   return { from, to, decided, needs, caught };
 }

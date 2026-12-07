@@ -37,7 +37,8 @@ export interface Evidence {
 }
 
 export function evidenceFrom(records: WorkRecord[], labels: ExtraLabel[] = []): Evidence[] {
-  const out: Evidence[] = records.filter((r) => r.label).map((r) => ({ ...(r.repo ? { repo: r.repo } : {}), files: r.files, bad: sentBack(r), weight: 1 }));
+  // A turn Personify sent back was changed by that: it says nothing about what the user would have done.
+  const out: Evidence[] = records.filter((r) => r.label && !r.auto).map((r) => ({ ...(r.repo ? { repo: r.repo } : {}), files: r.files, bad: sentBack(r), weight: 1 }));
   for (const l of labels) {
     if (l.kind !== "work" || l.yes === undefined || !l.files?.length) continue;
     out.push({ ...(l.repo ? { repo: l.repo } : {}), files: l.files, bad: l.yes, weight: EXTRA_WEIGHT });
@@ -124,11 +125,13 @@ export function workEvidence(store: Store): Evidence[] {
 
 // ─── calibration and readiness ─────────────────────────────────────────
 
-const teaches = (r: WorkRecord): boolean => !!r.label && r.raw !== undefined && (!r.auto || sentBack(r));
+const teaches = (r: WorkRecord): boolean => !!r.label && r.raw !== undefined && (!r.auto || !!r.reversed);
+/** For a turn it sent back, only a reversal says anything: sending it back was wrong. */
+const outcomeOf = (r: WorkRecord): boolean => !r.reversed && sentBack(r);
 
 export async function workCalibrator(records: WorkRecord[]): Promise<HierarchicalCalibrator> {
   const c = new HierarchicalCalibrator();
-  for (const r of records.filter(teaches).slice(-CALIBRATION_WINDOW)) await c.observe(CAL, { type: "noul", p: r.raw! }, sentBack(r));
+  for (const r of records.filter(teaches).slice(-CALIBRATION_WINDOW)) await c.observe(CAL, { type: "noul", p: r.raw! }, outcomeOf(r));
   return c;
 }
 
@@ -152,7 +155,7 @@ const asPermission = (r: WorkRecord): PermissionRecord => ({
   p: r.p!,
   threshold: r.threshold ?? 0.9,
   ...(r.held ? { held: true } : {}),
-  outcome: r.auto ? (sentBack(r) ? "undone" : "accepted") : sentBack(r) ? "accepted" : "rejected",
+  outcome: r.auto ? (r.reversed ? "undone" : "accepted") : sentBack(r) ? "accepted" : "rejected",
   live: r.live,
   ...(r.auto ? { auto: true } : {}),
   ...(r.mode ? { mode: r.mode } : {}),

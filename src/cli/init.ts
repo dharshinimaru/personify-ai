@@ -26,6 +26,7 @@ import { replayHistory, type ReplayResult } from "./replay.js";
 import { memoEngine } from "./replayCmd.js";
 import { OllamaScoringEngine } from "../daemon/localScoring.js";
 import { modelCheck, nodeCheck, realChecks, type SystemChecks } from "./prereqs.js";
+import { saveWorkHistory } from "./workHistory.js";
 import { leadType, neededSentence } from "./progress.js";
 import { AGENT_LABEL } from "./hooksState.js";
 import { autoName, readRecords, wouldAnswer, type PermissionRecord } from "../daemon/autoAnswer.js";
@@ -247,6 +248,7 @@ export async function runInit(deps: InitDeps): Promise<InitResult> {
       const perms = readAgentPermissions(env, consent.includedRepos, audit);
       saveNeverRules(store, perms.never);
       const history = await loadHistory(env, consent.includedRepos).catch(() => []);
+      saveWorkHistory(store, history);
       for (const l of await applyTrust(store, proposeTrust(perms, history))) io.print(l);
     }
     io.print();

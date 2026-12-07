@@ -13,7 +13,8 @@ import { realDaemon, type DaemonControl } from "./daemonControl.js";
 import { AGENT_LABEL, hooksInstalled } from "./hooksState.js";
 import { progressBlock } from "./progressBlock.js";
 import { behaviourStateLines } from "./behaviourLines.js";
-import { otherAgentLines } from "./auto.js";
+import { otherAgentLines, workStateLine } from "./auto.js";
+import { rework, reworkLine } from "../engine/behaviour/workLive.js";
 import { resolveLocalLlmConfig } from "../engine/localLlm.js";
 import { startsAtLogin } from "./loginItem.js";
 import { autoName, MAX_ECE, NEVER_AUTO, TYPE_LABEL, PROMOTION, promotionStatus, readRecords, type TypeStatus } from "../daemon/autoAnswer.js";
@@ -54,6 +55,7 @@ export async function statusLines(env: CliEnv, daemon: DaemonControl = realDaemo
     const records = readRecords(env.personifyDir);
 
     lines.push(...progressBlock(env.personifyDir, store, DECISION_TYPES));
+    lines.push("", `  ${reworkLine(rework(store.listWork()))}`);
     const watched = Object.values(hooks).some(Boolean);
     if (!watched) lines.push("", "  No agent is connected, so nothing is being watched. Run `personify init`.");
     else if (!up) lines.push("", "  Personify isn't running, so nothing is being watched. Run `personify init` to start it.");
@@ -89,7 +91,7 @@ export async function statusLines(env: CliEnv, daemon: DaemonControl = realDaemo
 
     lines.push(...otherAgentLines(env, store));
 
-    lines.push("", "  Deciding as you (Claude Code only; nothing happens until you turn one on)", ...behaviourStateLines(store));
+    lines.push("", "  Deciding as you (Claude Code only; nothing happens until you turn one on)", ...behaviourStateLines(store), workStateLine(store));
 
     lines.push("", "  Red lines");
     lines.push("    " + withCredentialLine(settings?.redLines ?? []).map(describeRedLine).join(", "));

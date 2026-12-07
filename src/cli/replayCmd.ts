@@ -15,6 +15,7 @@ import { createLocalLlm, resolveLocalLlmConfig } from "../engine/localLlm.js";
 import type { LlmClient } from "../engine/llm.js";
 import { LocalEngine } from "../core/engine/local.js";
 import { loadHistory } from "./history.js";
+import { saveWorkHistory } from "./workHistory.js";
 import { replayBehaviours, type BehaviourReplayResult } from "./replayBehaviours.js";
 import { renderBins, renderMetrics } from "./replayMetrics.js";
 import { compareEngines, type Timed, timed } from "./replayCompare.js";
@@ -96,6 +97,8 @@ export async function replayCommand(args: string[], env: CliEnv, engine?: Scorin
     }
 
     const r = await replayHistory({ store, dir: env.personifyDir, engine: memoEngine(engine ?? defaultEngine(env)), limit });
+    // Past turns that changed files, and what you did about them: the rework line and the work check start here.
+    saveWorkHistory(store, await loadHistory(env, store.getSettings(USER_ID)?.includedRepos ?? []));
     const lines = ["personify replay", "", ...renderReplay(r)];
     if (llm && !store.listBehaviour().some((x) => x.source === "replay")) {
       const b = await behaviours(env, store, llm, new OllamaScoringEngine(llm), limit);

@@ -33,6 +33,8 @@ export interface WorkRecord extends WorkChange {
   live: boolean;
   /** Personify sent the agent back. */
   auto?: boolean;
+  /** The user reversed that send-back. */
+  reversed?: boolean;
   /** "history" = read from past transcripts; absent = a live turn. */
   source?: "history";
   /** Claude Code's permission_mode. */
