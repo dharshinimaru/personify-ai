@@ -102,6 +102,18 @@ describe("importing PR reviews", () => {
 });
 
 describe("the quiz", () => {
+  it("never asks about a mangled command", () => {
+    const { env, root } = setUp();
+    const store = openStore(env.dbPath);
+    for (const [i, proposed] of ["Bash: (npm run", "Bash: python3 <redacted>", "Bash: git status"].entries()) {
+      store.upsertDecision({ id: `m${i}`, userId: "local", timestamp: "2026-01-01T00:00:00Z", source: "history", type: "ask_or_proceed", context: { repo: "shop", stack: [], phase: "unknown" }, options: [], proposed, chosen: "accept", signal: "accept", outcome: { status: "kept" } });
+    }
+    const asked = quizCases(store, [], [root]).filter((c) => c.kind === "permission").map((c) => c.subject);
+    expect(asked).toContain("Bash: git status");
+    expect(asked.join()).not.toMatch(/[(<]/);
+    store.close();
+  });
+
   function withHistory() {
     const { env, root } = setUp();
     writeFileSync(join(root, "package.json"), JSON.stringify({ scripts: { test: "x", build: "y", lint: "z" } }));

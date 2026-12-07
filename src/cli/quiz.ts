@@ -30,6 +30,9 @@ export type QuizCase = Omit<ExtraLabel, "id" | "source" | "ts" | "yes" | "chosen
 
 const repoName = (r: string | undefined): string => (r ? ` (in ${r})` : "");
 
+/** A command a person can answer about: history also holds fragments such as "(npm run" or "<redacted>". */
+const readable = (subject: string): boolean => /^(\w+: )?[A-Za-z][\w./-]*( [\w:.@=/-]+)*$/.test(subject);
+
 /** Repo scripts are real commands of yours even before any history. */
 function scripts(roots: string[]): { subject: string; repo: string }[] {
   const out: { subject: string; repo: string }[] = [];
@@ -54,7 +57,7 @@ export function quizCases(store: Store, history: SessionHistory[], roots: string
   const seen = new Map<string, { n: number; subject: string; repo?: string }>();
   for (const d of store.listDecisions().filter(isPermissionDecision)) {
     const key = keyOfDescription(d.proposed);
-    if (!key || !key.includes(":")) continue;
+    if (!key || !key.includes(":") || !readable(d.proposed!)) continue;
     const c = seen.get(key) ?? { n: 0, subject: d.proposed!, ...(d.context.repo ? { repo: d.context.repo } : {}) };
     c.n++;
     seen.set(key, c);
