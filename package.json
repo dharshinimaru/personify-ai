@@ -1,0 +1,54 @@
+{
+  "name": "personify-ai",
+  "version": "0.1.0",
+  "description": "Alpha: learns how you answer your coding agents' permission prompts and answers routine ones for you after it has proven it matches you. Runs locally.",
+  "keywords": [
+    "claude-code",
+    "cursor",
+    "codex",
+    "coding-agents",
+    "hooks",
+    "permissions",
+    "local-llm",
+    "ollama"
+  ],
+  "homepage": "https://github.com/dharshinimaru/personify-ai#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/dharshinimaru/personify-ai.git"
+  },
+  "bugs": {
+    "url": "https://github.com/dharshinimaru/personify-ai/issues"
+  },
+  "type": "module",
+  "license": "Apache-2.0",
+  "engines": {
+    "node": ">=20"
+  },
+  "bin": {
+    "personify": "dist/cli/index.js",
+    "personify-hook": "dist/hook/shim.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "prepublishOnly": "npm run build"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/node": "^22.0.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.6.0",
+    "vitest": "^2.1.0"
+  },
+  "dependencies": {
+    "better-sqlite3": "^13.0.3",
+    "ignore": "^7.0.14"
+  }
+}

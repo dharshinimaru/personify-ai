@@ -1,0 +1,12 @@
+node_modules/
+dist/
+*.log
+.env
+.env.*
+*.sqlite
+*.sqlite-*
+*.db
+.DS_Store
+coverage/
+*.tgz
+.personify/

@@ -1,0 +1,25 @@
+{
+  "session_id": "00000000-0000-4000-8000-000000000000",
+  "transcript_path": "/Users/someone/.claude/projects/-Users-someone-personify-scratch/00000000-0000-4000-8000-000000000000.jsonl",
+  "cwd": "/Users/someone/personify-scratch",
+  "prompt_id": "00000000-0000-4000-8000-000000000000",
+  "permission_mode": "default",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "PostToolUse",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "ls -la",
+    "description": "List files"
+  },
+  "tool_response": {
+    "stdout": "<redacted>",
+    "stderr": "",
+    "interrupted": false,
+    "isImage": false,
+    "noOutputExpected": false
+  },
+  "tool_use_id": "toolu_00",
+  "duration_ms": 120
+}

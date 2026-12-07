@@ -1,0 +1,373 @@
+#!/usr/bin/env node
+/**
+ * Local daemon (Track B). Watch-only for now: normalize -> store -> decide -> format.
+ * Privacy: never log payloads or prompt text.
+ */
+
+import { realpathSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { DEFAULT_PORT, type EventRequest, type EventResponse, type HealthResponse } from "../shared/api.js";
+import type { AgentEvent, HookAction } from "../shared/schema.js";
+import { openStore, personifyHome, type Store } from "./store.js";
+import { isOptedOut } from "./optOut.js";
+import { normalizeClaudeCode } from "./normalize/claudeCode.js";
+import { formatClaudeCode } from "./format/claudeCode.js";
+import { normalize as normalizeCodex } from "./normalize/codex.js";
+import { format as formatCodex } from "./format/codex.js";
+import { normalize as normalizeCursor } from "./normalize/cursor.js";
+import { format as formatCursor } from "./format/cursor.js";
+import { acquirePidfile, removePidfile } from "./lifecycle.js";
+import { defaultNotifier, escalate, type Notifier } from "./escalate.js";
+import { clearOffer, modeOf, neverAutoReason, permissionType, readRecords, readyLine, setMode, takeNewOffers, TYPE_LABEL, type PermissionRecord } from "./autoAnswer.js";
+import { buildReinjectContext } from "./contextKeeper.js";
+import { loadDogfood, type Dogfood } from "./dogfood.js";
+import {
+  DEFAULT_TIMEOUTS,
+  loadEngine,
+  runEngine,
+  stubHandle,
+  type EngineHandle,
+  type EngineTimeouts,
+} from "./engine.js";
+
+const VERSION = "0.0.1";
+export const MAX_BODY_BYTES = 1024 * 1024;
+
+const NOOP: EventResponse = { exitCode: 0 };
+
+export interface StartServerOptions {
+  port?: number;
+  /** Injected store (tests). The server closes it when the server closes. */
+  store?: Store;
+  /** Path for the store when none is injected. Omit for the default path. */
+  dbPath?: string;
+  /** Engine `handle`. Omit to load src/engine (falls back to an allow stub). */
+  engine?: EngineHandle;
+  /** Engine deadlines. Defaults: decision events 4s, observe events 300ms. */
+  timeouts?: EngineTimeouts;
+  /** Diagnostics sink. Never receives payloads or prompt text. */
+  log?: (msg: string) => void;
+  /** Escalation notifier (tests). Defaults to osascript + optional Slack webhook. */
+  notifier?: Notifier;
+  /** Dogfood client: shadow decide + outcome reports to the Personify API. Omit to disable. */
+  dogfood?: Dogfood | null;
+  /** Where `paused-repos.json` lives. Defaults to the personify home. */
+  optOutDir?: string;
+}
+
+/** What handleEvent needs besides the request and store. */
+export interface HandleDeps {
+  engine?: EngineHandle | Promise<EngineHandle>;
+  timeouts?: EngineTimeouts;
+  log?: (msg: string) => void;
+  notifier?: Notifier;
+  /** Fire-and-forget API dogfooding. Never awaited, never throws. */
+  dogfood?: Dogfood | null;
+  /** Where `paused-repos.json` lives. Defaults to the personify home. */
+  optOutDir?: string;
+}
+
+class BodyTooLargeError extends Error {}
+
+function send(res: ServerResponse, status: number, body: unknown): void {
+  res.writeHead(status, { "content-type": "application/json" });
+  res.end(JSON.stringify(body));
+}
+
+async function readBody(req: IncomingMessage): Promise<string> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += (chunk as Buffer).length;
+    if (size > MAX_BODY_BYTES) throw new BodyTooLargeError();
+    chunks.push(chunk as Buffer);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+/** normalize -> engine.handle(event, raw) -> HookAction, with a deadline. Fails open. */
+async function decide(
+  event: AgentEvent,
+  req: EventRequest,
+  deps: HandleDeps,
+  store: Store | undefined,
+): Promise<HookAction> {
+  const action = await runEngine(
+    deps.engine ?? stubHandle,
+    event,
+    req.payload,
+    req.nativeEvent,
+    deps.timeouts ?? DEFAULT_TIMEOUTS,
+    (reason) => deps.log?.(`engine ${reason} event=${req.nativeEvent} kind=${event.kind}`),
+  );
+  if (action.action === "escalate") {
+    // Inbox row is written synchronously; notifications run in the background.
+    void escalate(action, event, store, { notifier: deps.notifier, log: deps.log }, { nativeEvent: req.nativeEvent, raw: req.payload });
+  }
+  return action;
+}
+
+/**
+ * Cursor has no compact -> SessionStart path. preCompact sets a persisted flag;
+ * the next postToolUse consumes it (exactly once) and injects re-anchoring context.
+ */
+async function handleCursor(req: EventRequest, store: Store | undefined, deps: HandleDeps): Promise<EventResponse> {
+  const event = normalizeCursor(req.nativeEvent, req.payload);
+  if (!event) return NOOP;
+  if (isOptedOut(event.cwd, deps.optOutDir ?? personifyHome())) return NOOP; // allow, log nothing
+  try {
+    store?.insertEvent(event);
+  } catch {
+    // storage failure must not affect the response
+  }
+  try {
+    if (store && event.kind === "pre_compact") store.setCompacted(event.sessionId, true);
+  } catch {
+    // flag failure must not affect the response
+  }
+
+  // Only postToolUse can carry additional_context; after* hooks cannot, so don't burn the flag.
+  let consumed = false;
+  try {
+    if (store && event.kind === "post_tool" && req.nativeEvent === "postToolUse") {
+      consumed = store.consumeCompacted(event.sessionId);
+    }
+  } catch {
+    consumed = false;
+  }
+  if (!consumed) return formatCursor(req.nativeEvent, await decide(event, req, deps, store));
+
+  let out: EventResponse = NOOP;
+  try {
+    out = formatCursor(req.nativeEvent, {
+      action: "inject",
+      context: buildReinjectContext(event.sessionId, store!),
+    });
+  } catch {
+    out = NOOP;
+  }
+  if (!out.stdout) {
+    // Inject was not actually produced: restore the flag so it fires later.
+    try {
+      store!.setCompacted(event.sessionId, true);
+    } catch {
+      /* ignore */
+    }
+  }
+  return out;
+}
+
+/** Codex is watch-only: events are opt-out checked, stored and scored, but the answer is always allow. */
+async function handleCodex(req: EventRequest, store: Store | undefined, deps: HandleDeps): Promise<EventResponse> {
+  const event = normalizeCodex(req.nativeEvent, req.payload);
+  if (!event) return NOOP;
+  if (isOptedOut(event.cwd, deps.optOutDir ?? personifyHome())) return NOOP; // allow, log nothing
+  try {
+    store?.insertEvent(event);
+  } catch {
+    // storage failure must not affect the response
+  }
+  return formatCodex(req.nativeEvent, await decide(event, req, deps, store));
+}
+
+const LOCAL_USER = "local"; // the CLI's USER_ID (cli/init.ts); the daemon store holds one user
+/** Past this much time spent in the engine, skip the live decide so the hook stays within its deadline. */
+const AUTO_BUDGET_MS = 2500;
+
+/** The decision type when this Claude Code permission prompt may be auto-answered, else null. */
+export function autoCandidate(event: AgentEvent, payload: unknown, store: Store | undefined, deps: HandleDeps): string | null {
+  try {
+    if (!store || !deps.dogfood || event.kind !== "permission_request" || !event.tool) return null;
+    const type = permissionType(event);
+    if (modeOf(store, type) !== "auto") return null;
+    const p = payload as Record<string, unknown> | null;
+    const raw = p && typeof p.tool_input === "object" && p.tool_input !== null ? (p.tool_input as Record<string, unknown>) : undefined;
+    const redLines = store.getSettings(LOCAL_USER)?.redLines ?? [];
+    return neverAutoReason(event, type, redLines, raw) === null ? type : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Never throws; any failure yields an allow no-op. */
+export async function handleEvent(
+  req: EventRequest,
+  store?: Store,
+  deps: HandleDeps = {},
+): Promise<EventResponse> {
+  try {
+    if (req && req.agent === "cursor" && typeof req.nativeEvent === "string") {
+      return await handleCursor(req, store, deps);
+    }
+    if (req && req.agent === "codex" && typeof req.nativeEvent === "string") {
+      return await handleCodex(req, store, deps);
+    }
+    if (!req || req.agent !== "claude_code" || typeof req.nativeEvent !== "string") return NOOP;
+    const event = normalizeClaudeCode(req.nativeEvent, req.payload);
+    if (!event) return NOOP;
+    if (isOptedOut(event.cwd, deps.optOutDir ?? personifyHome())) return NOOP; // allow, log nothing
+    try {
+      store?.insertEvent(event);
+    } catch {
+      // storage failure must not affect the response
+    }
+    const autoType = autoCandidate(event, req.payload, store, deps);
+    try {
+      if (!autoType) deps.dogfood?.observe(event, req.payload, req.nativeEvent); // sync, detached, fail-open
+    } catch {
+      // dogfooding must never affect the hook
+    }
+    const p = req.payload as Record<string, unknown> | null;
+    const stopHookActive = p?.stop_hook_active === true;
+    const started = Date.now();
+    const action = await decide(event, req, deps, store);
+    if (autoType && deps.dogfood) {
+      if (action.action === "allow" && Date.now() - started < AUTO_BUDGET_MS) {
+        if (await deps.dogfood.answerPermission(event, req.payload)) {
+          deps.log?.(`auto-answered permission type=${autoType}`);
+          return formatClaudeCode(req.nativeEvent, { action: "answer", answer: "allow", decisionId: "auto" });
+        }
+      } else {
+        deps.dogfood.observe(event, req.payload, req.nativeEvent); // shown as usual: still learn from it
+      }
+    }
+    return formatClaudeCode(req.nativeEvent, action, { stopHookActive });
+  } catch {
+    return NOOP;
+  }
+}
+
+/**
+ * After each permission-log record: an auto answer the user rejected or undid sends its type back
+ * to shadow; a shadow record may make a type READY, and the user is told once. Never throws.
+ */
+export function onPermissionRecord(rec: PermissionRecord, dir: string | null, store: Store, notifier: Notifier, log?: (m: string) => void): void {
+  try {
+    if (!dir) return;
+    const desktop = store.getSettings(LOCAL_USER)?.escalation.desktop !== false;
+    const label = TYPE_LABEL[rec.type] ?? rec.type;
+    if (rec.auto && rec.outcome !== "accepted") {
+      if (modeOf(store, rec.type) === "auto") {
+        setMode(store, rec.type, "shadow");
+        clearOffer(dir, rec.type);
+        log?.(`auto paused type=${rec.type}`);
+        if (desktop) void notifier.desktop("personify", `Stopped answering ${label} for you after you undid one. It will ask again once it earns it back.`).catch(() => undefined);
+      }
+      return;
+    }
+    if (rec.live) return;
+    for (const s of takeNewOffers(dir, store, readRecords(dir))) {
+      log?.(`auto offer type=${s.type}`);
+      if (desktop) void notifier.desktop("personify can answer for you", readyLine(s).replace(/`/g, "")).catch(() => undefined);
+    }
+  } catch {
+    log?.("auto: record hook failed");
+  }
+}
+
+export function startServer(opts: StartServerOptions = {}): Server {
+  const port = opts.port ?? Number(process.env.PERSONIFY_PORT ?? DEFAULT_PORT);
+  let store: Store | undefined = opts.store;
+  if (!store) {
+    try {
+      store = openStore(opts.dbPath);
+    } catch {
+      store = undefined; // run without persistence rather than fail
+    }
+  }
+
+  const log = opts.log ?? (() => undefined);
+  const engine: EngineHandle | Promise<EngineHandle> = opts.engine ?? loadEngine(store);
+  const deps: HandleDeps = { engine, timeouts: opts.timeouts, log, notifier: opts.notifier, dogfood: opts.dogfood, optOutDir: opts.optOutDir };
+  if (opts.dogfood && store) {
+    const s = store;
+    opts.dogfood.onPermissionRecord((rec) => onPermissionRecord(rec, opts.dogfood!.logDir, s, opts.notifier ?? defaultNotifier, log));
+  }
+
+  const server = createServer(async (req, res) => {
+    try {
+      if (req.method === "GET" && req.url === "/health") {
+        const body: HealthResponse = { ok: true, version: VERSION, mode: "watch_only" };
+        return send(res, 200, body);
+      }
+      if (req.method === "POST" && req.url === "/event") {
+        let parsed: EventRequest;
+        try {
+          parsed = JSON.parse(await readBody(req)) as EventRequest;
+        } catch (e) {
+          if (e instanceof BodyTooLargeError) {
+            res.writeHead(413, { "content-type": "application/json", connection: "close" });
+            res.end(JSON.stringify({ error: "too large" }));
+            return;
+          }
+          return send(res, 400, { error: "bad request" });
+        }
+        return send(res, 200, await handleEvent(parsed, store, deps));
+      }
+      send(res, 404, { error: "not found" });
+    } catch {
+      try {
+        send(res, 500, { error: "internal" });
+      } catch {
+        /* ignore */
+      }
+    }
+  });
+  server.on("clientError", (_err, socket) => {
+    socket.destroy();
+  });
+  server.on("close", () => {
+    try {
+      store?.close();
+    } catch {
+      /* ignore */
+    }
+  });
+  // Bind to loopback only. Never expose this on the network.
+  server.listen(port, "127.0.0.1");
+  return server;
+}
+
+// realpath: `npm link` runs us through a symlink (e.g. /usr/local/bin/personify-*).
+function isEntryPoint(): boolean {
+  try {
+    return process.argv[1] !== undefined && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url);
+  } catch {
+    return false;
+  }
+}
+const isEntry = isEntryPoint();
+if (isEntry) {
+  const stamp = (m: string) => console.error(`${new Date().toISOString()} ${m}`);
+  const port = Number(process.env.PERSONIFY_PORT ?? DEFAULT_PORT);
+  try {
+    acquirePidfile();
+  } catch (e) {
+    stamp(`not starting: ${(e as Error).message}`);
+    process.exit(1);
+  }
+  let store: Store | undefined;
+  try {
+    store = openStore();
+  } catch {
+    store = undefined;
+  }
+  const server = startServer({ port, log: stamp, store, dogfood: loadDogfood({ log: stamp, store }) });
+  server.on("listening", () => stamp(`listening on 127.0.0.1:${port} pid=${process.pid}`));
+  server.on("error", (e) => {
+    stamp(`server error: ${(e as Error).message}`);
+    removePidfile(process.pid);
+    process.exit(1);
+  });
+  const shutdown = (sig: string) => {
+    stamp(`${sig} received, shutting down`);
+    removePidfile(process.pid);
+    server.closeAllConnections();
+    server.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 1500).unref();
+  };
+  process.on("SIGTERM", () => shutdown("SIGTERM"));
+  process.on("SIGINT", () => shutdown("SIGINT"));
+  process.on("exit", () => removePidfile(process.pid));
+}

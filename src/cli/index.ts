@@ -1,0 +1,164 @@
+#!/usr/bin/env node
+/**
+ * personify CLI (Track C).
+ *
+ * PERSONIFY_HOME is the .personify directory itself (DB, config, audit log, pidfile; same as the daemon).
+ * It does not relocate agent configs such as ~/.claude.
+ */
+import { realpathSync } from "node:fs";
+import { homedir } from "node:os";
+import { pathToFileURL } from "node:url";
+import { autoCommand } from "./auto.js";
+import { modelCommand } from "./localModel.js";
+import { disconnect } from "./disconnect.js";
+import { makeEnv } from "./env.js";
+import { forgetAll, forgetRepo, forgetRule } from "./forget.js";
+import { inboxLines } from "./inbox.js";
+import { runInit } from "./init.js";
+import { realLoginItem } from "./loginItem.js";
+import { pauseCommand } from "./pauseCmd.js";
+import { redlinesCommand } from "./redlinesCmd.js";
+import { replayCommand } from "./replayCmd.js";
+import { readlinePrompter } from "./io.js";
+import { confirmRule, listRulesLines } from "./rulesCmd.js";
+import { statusLines } from "./status.js";
+
+const COMMANDS: Record<string, string> = {
+  init: "detect agents, consent, learn from history, review rules, red lines, connect hooks",
+  status: "what I've learned, what's connected, mode per decision type",
+  rules: "list rules (id, strength, scope, active); `rules confirm <id>` to confirm one",
+  inbox: "decisions made for you, escalations, drift caught",
+  forget: "delete one rule (`forget <id>`), one repo's decisions and rules (`forget --repo <name>`), or `forget --all [--yes]` to wipe everything",
+  auto: "which permission prompts personify could answer for you; `auto on <type>` / `auto off <type>`",
+  replay: "score your newest past permission prompts with the local model (rules from the older 70% only)",
+  redlines: "view and change red lines (things personify never decides for you), without re-running init",
+  model: "the local model that learns your rules: `model` checks it, `model set <name>` changes it",
+  pause: "`pause --repo <path>`: personify answers allow and logs nothing for that repo (or add a .personify-off file)",
+  disconnect: "remove personify hooks and stop the daemon (keeps your data)",
+};
+
+function usage(): void {
+  console.log("usage: personify <command>\n");
+  for (const [name, desc] of Object.entries(COMMANDS)) console.log(`  ${name.padEnd(11)} ${desc}`);
+}
+
+export async function main(argv: string[]): Promise<number> {
+  const [command = "help", ...rest] = argv;
+  const env = makeEnv(homedir());
+  const print = (lines: string[]): void => void console.log(lines.join("\n"));
+
+  switch (command) {
+    case "init": {
+      const io = readlinePrompter();
+      try {
+        await runInit({ io, env, loginItem: realLoginItem }); // declining at any prompt is a normal exit, not an error
+        return 0;
+      } finally {
+        io.close();
+      }
+    }
+    case "status":
+      print(await statusLines(env));
+      return 0;
+    case "rules": {
+      if (rest[0] === "confirm") {
+        const r = confirmRule(env, rest[1] ?? "");
+        print(r.lines);
+        return r.ok ? 0 : 1;
+      }
+      if (rest.length > 0) {
+        console.log("usage: personify rules [confirm <id>]");
+        return 1;
+      }
+      print(["personify rules", "", ...listRulesLines(env)]);
+      return 0;
+    }
+    case "model": {
+      const r = await modelCommand(rest, env);
+      print(r.lines);
+      return r.code;
+    }
+    case "redlines": {
+      const io = readlinePrompter();
+      try {
+        return (await redlinesCommand(env, io)).code;
+      } finally {
+        io.close();
+      }
+    }
+    case "replay": {
+      const r = await replayCommand(rest, env);
+      print(r.lines);
+      return r.code;
+    }
+    case "auto": {
+      const r = autoCommand(rest, env);
+      print(r.lines);
+      return r.code;
+    }
+    case "pause": {
+      const r = pauseCommand(rest, env);
+      print(r.lines);
+      return r.code;
+    }
+    case "inbox":
+      print(inboxLines(env));
+      return 0;
+    case "disconnect": {
+      console.log("personify disconnect\n");
+      const r = await disconnect(env, undefined, realLoginItem);
+      print(r.lines);
+      return r.failures > 0 ? 1 : 0;
+    }
+    case "forget": {
+      if (rest.includes("--all")) {
+        const io = readlinePrompter();
+        try {
+          const r = await forgetAll(env, io, { yes: rest.includes("--yes"), login: realLoginItem });
+          print(r.lines);
+          return r.wiped || r.lines.some((l) => l.includes("Cancelled")) ? 0 : 1;
+        } finally {
+          io.close();
+        }
+      }
+      const repoAt = rest.findIndex((a) => a === "--repo" || a.startsWith("--repo="));
+      if (repoAt !== -1) {
+        const flag = rest[repoAt]!;
+        const name = flag.includes("=") ? flag.slice("--repo=".length) : (rest[repoAt + 1] ?? "");
+        const io = readlinePrompter();
+        try {
+          const r = await forgetRepo(env, io, name.startsWith("--") ? "" : name, { yes: rest.includes("--yes") });
+          print(r.lines);
+          return r.deleted || r.lines.some((l) => l.includes("Cancelled")) ? 0 : 1;
+        } finally {
+          io.close();
+        }
+      }
+      const r = forgetRule(env, rest.find((a) => !a.startsWith("-")) ?? "");
+      print(r.lines);
+      return r.ok ? 0 : 1;
+    }
+    default:
+      usage();
+      return command === "help" || command === "--help" || command === "-h" ? 0 : 1;
+  }
+}
+
+// realpath: `npm link` runs us through a symlink, and import.meta.url is the resolved path.
+function isEntryPoint(): boolean {
+  try {
+    return process.argv[1] !== undefined && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href;
+  } catch {
+    return false;
+  }
+}
+const isEntry = isEntryPoint();
+if (isEntry) {
+  main(process.argv.slice(2)).then(
+    (code) => process.exit(code),
+    (err: unknown) => {
+      console.error(`personify: ${err instanceof Error ? err.message : "unexpected error"}`);
+      process.exit(1);
+    },
+  );
+}
