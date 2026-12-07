@@ -9,13 +9,15 @@ Works with **Claude Code**, **Cursor** and **Codex**.
 ## How it works
 
 1. **Learn.** With your consent, it reads your past Claude Code sessions on your machine and finds the moments you approved, refused, corrected or answered an agent.
-2. **Shadow.** Hooks in your agents let it guess silently. You still decide everything, and it keeps score.
-3. **Earn.** Each kind of decision becomes *ready* only when it has seen at least 50 of your answers, would have acted at least 20 times, was right on at least 90% of those, has 10 cases you decided live, and none of the last 10 were wrong. The three new decisions below also need a calibration error under 0.05: "90% sure" has to mean right 9 times in 10.
-4. **Act.** You turn a ready one on with `personify auto on <type>` (add `--repo <name>` for one repo). Stop, correct or reverse something it did, and that type goes straight back to asking you.
+2. **Watch.** Hooks in your agents let it guess silently. You still decide everything, and it keeps score.
+3. **Earn.** Each kind of decision becomes *ready* only when it has seen at least 50 of your answers, would have acted at least 20 times, was right on at least 90% of those, has 10 cases you decided live, and none of the last 10 were wrong. It also needs a calibration error under 0.05: "90% sure" has to mean right 9 times in 10.
+4. **Act.** You turn a ready one on with `personify auto on <type>` (add `--repo <name>` for one repo). Stop, correct or reverse something it did, and that type goes straight back to asking you. A type you turned on stays on if its calibration slips later; `personify status` warns you instead.
+
+It also notices when you change a file right after the agent edited it. It keeps the path and a count, never the content. The same kind of rewrite three times becomes a proposed rule. (Formatters that rewrite files can look the same.)
 
 ### What it can decide
 
-| Decision | While in shadow | Once you turn it on |
+| Decision | While it watches | Once you turn it on |
 | --- | --- | --- |
 | **Permission prompts** (`ask_or_proceed`, `file_placement`, `library_choice`, `scope`) | guesses your answer | approves the ones it's confident you would |
 | **The agent's questions** (`question:<category>`) | guesses which option you'd pick | answers the agent with your usual choice and says what that's based on |
@@ -32,7 +34,7 @@ You count as away after 10 minutes without a message (`personify away --minutes 
 
 ### What you want to be asked about
 
-At setup it reads the permission lists you already gave Claude Code, Cursor and Codex, and shows one dial per category: **auto** (may earn it with fewer samples), **ask** (the normal bar) or **always me**. Anything your settings say to ask about or deny is never answered for you. Change a dial with `personify trust`.
+At setup it reads the permission lists you already gave Claude Code, Cursor and Codex, and sets one dial per category from them: **auto** (may earn it with fewer samples), **ask** (the normal bar) or **always me**. Anything your settings say to ask about or deny is never answered for you. See and change the dials with `personify trust`.
 
 ## Requirements
 
@@ -42,13 +44,51 @@ At setup it reads the permission lists you already gave Claude Code, Cursor and 
 
 ## Install
 
-```bash
-ollama pull qwen3.5:4b
-npm i -g personify-ai
-personify init
-```
+1. **Get the local model.** Personify's model runs on your machine through [Ollama](https://ollama.com). Install Ollama first, then pull the model.
 
-`personify init` walks you through seven steps: detect your agents, consent, learn from your history, review the rules it learned, set red lines, replay recent prompts to check itself, and connect hooks. Nothing is read before you agree, and nothing is changed before you say yes.
+   ```bash
+   ollama pull qwen3.5:4b
+   ```
+
+2. **Install Personify.** From npm, as a global command.
+
+   ```bash
+   npm i -g personify-ai
+   ```
+
+   If npm says `EACCES`, give npm a folder you own, then try again. Add the second line to your shell profile too (`~/.zshrc`).
+
+   ```bash
+   npm config set prefix ~/.npm-global
+   export PATH="$HOME/.npm-global/bin:$PATH"
+   ```
+
+3. **Set it up.** Five steps: check your setup, choose what it learns from, see what it learned, set your red lines, connect. Nothing is read before you choose, and nothing is changed before you say yes.
+
+   ```bash
+   personify init
+   ```
+
+   `personify init --yes` takes the recommended choices without asking: every repo with history, the default red lines, and every agent it finds. It still prints what it reads and what it did, and on macOS it starts itself at login (`--no-login-item` skips that).
+
+4. **Let it earn your trust.** It starts by watching and acts on nothing. Check its progress anytime.
+
+   ```bash
+   personify status
+   ```
+
+## What to expect
+
+It watches before it helps. That wait is the point: it only acts once it has proven it decides like you.
+
+| When | What happens |
+| --- | --- |
+| **Today: set up** | A few minutes, plus the one-time 4 GB model download. You pick which repos it may learn from, and it reads your Claude Code history. |
+| **Next few sessions: it watches** | You answer prompts as usual. It guesses each one silently and keeps score. `personify status` shows how close it is. |
+| **When it's proven: you get a notification** | With Claude Code history, as few as 10 live prompts. Without, about 50. It needs 90%+ accuracy and no recent misses. |
+| **You decide: turn it on** | Run `personify auto on ask_or_proceed`. It answers routine prompts for you, and tells you the first time it does. Correct it once and it goes back to watching. |
+
+Permission prompts are scored and answered in Claude Code. In Cursor and Codex it keeps your red lines.
 
 ## What it never decides for you
 
@@ -73,11 +113,11 @@ When Personify is unsure, it asks. When its daemon or model is down, hooks step 
 | Command | What it does |
 | --- | --- |
 | `personify init` | Set up, or re-run setup |
-| `personify status` | What's connected, what it learned, progress toward each type being ready |
+| `personify status` | Progress toward ready for each thing you can turn on, then what's connected and what it learned |
 | `personify inbox` | What's held for you, what it answered, and its guesses next to your answers; `inbox clear` |
 | `personify rules` | Rules it learned; `rules confirm <id>` to confirm one |
 | `personify redlines` | View and change red lines |
-| `personify auto` | Which types are ready; `auto on <type>` / `auto off <type>` |
+| `personify auto` | Which types are ready; `auto on <type>` / `auto off <type>` (`auto off` alone turns everything off) |
 | `personify trust` | The dial per category: auto, ask or always me |
 | `personify report` | What happened while you were away |
 | `personify away on` / `off` | Deny and queue what needs you while you're away |
@@ -101,8 +141,8 @@ ollama rm qwen3.5:4b        # optional
 ## Known limits
 
 - **The model alone is weak.** On its own, the local model gives most prompts a similar low score. Most of the judgment today comes from your own approval history for each kind of action, so new kinds of actions get asked about until it has seen enough of them.
-- **The new decisions have little data yet.** Most histories hold only a handful of rejected results or answered questions, so the done check, answering and catching work will stay in shadow for a while.
-- **Slow checks step aside.** On the test Mac the done and rejected-work checks took about 3 seconds, which is also their time limit. When one is late, the agent carries on as if Personify weren't there.
+- **The new decisions have little data yet.** Most histories hold only a handful of rejected results or answered questions, so the done check, answering and catching work will only watch for a while.
+- **Slow checks step aside.** The done and rejected-work checks have a 3 second limit. When one is late, the agent carries on as if Personify weren't there.
 - **Rules come from your corrections and refusals.** If you rarely say no, it learns few rules. That's expected.
 - **One tester so far.** The alpha exists to change that.
 
