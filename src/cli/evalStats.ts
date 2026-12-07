@@ -23,6 +23,8 @@ export interface Pair {
   /** Baseline: the same. `by` differs from `py` only for questions (each picks its own option). */
   b: number;
   by: boolean;
+  /** The baseline's `b` after a calibrator fit on its own training-window outputs. */
+  bc?: number;
 }
 
 export interface PredictorStats {
@@ -48,6 +50,8 @@ export interface KindResult {
   trained: number;
   personify: PredictorStats;
   baseline: PredictorStats;
+  /** The baseline after the same pooled calibration Personify gets, fit on its own training outputs. */
+  baselineCalibrated?: PredictorStats;
   /** Brier of always guessing the training rate: what no judgment at all scores. */
   baseRateBrier: number | null;
   /** Personify minus baseline: below zero favours Personify. */
@@ -130,6 +134,7 @@ export function summarizeKind(kind: EvalKind, pairs: Pair[], trained: number, tr
     trained,
     personify: predictorStats(pairs.map((x) => ({ p: x.p, y: x.py, held: x.held })), isChoice),
     baseline: predictorStats(pairs.map((x) => ({ p: x.b, y: x.by })), isChoice),
+    ...(pairs.length > 0 && pairs.every((x) => x.bc !== undefined) ? { baselineCalibrated: predictorStats(pairs.map((x) => ({ p: x.bc!, y: x.by })), isChoice) } : {}),
     baseRateBrier: trainRate === null || isChoice ? null : brier(pairs.map(() => trainRate), pairs.map((x) => Number(x.py))),
     delta: boot?.delta ?? null,
     low: boot?.low ?? null,
@@ -162,11 +167,12 @@ export function renderEval(s: EvalSummary): string[] {
     `  Personify: your history + ${s.personifyModel} + calibration + gates. Baseline: ${s.baselineModel} + memory file.`,
     "  Both learned from the older 70% only and were scored on the newest 30%.",
     "",
-    `  ${"decision".padEnd(38)} ${"predictor".padEnd(10)} ${"n".padStart(4)} ${"Brier".padStart(6)} ${"ECE".padStart(6)} ${"acc".padStart(5)} ${"acts".padStart(5)} ${"right".padStart(6)}`,
+    `  ${"decision".padEnd(38)} ${"predictor".padEnd(22)} ${"n".padStart(4)} ${"Brier".padStart(6)} ${"ECE".padStart(6)} ${"acc".padStart(5)} ${"acts".padStart(5)} ${"right".padStart(6)}`,
   ];
   for (const k of s.kinds) {
-    for (const [who, m] of [["Personify", k.personify], ["baseline", k.baseline]] as const) {
-      lines.push(`  ${(who === "Personify" ? KIND_LABEL[k.kind] : "").padEnd(38)} ${who.padEnd(10)} ${String(m.n).padStart(4)} ${num(m.brier).padStart(6)} ${num(m.ece).padStart(6)} ${pct(m.accuracy).padStart(5)} ${String(m.acts).padStart(5)} ${pct(m.precision).padStart(6)}`);
+    const rows: (readonly [string, PredictorStats])[] = [["Personify", k.personify], ["baseline", k.baseline], ...(k.baselineCalibrated ? [["baseline + calibration", k.baselineCalibrated] as const] : [])];
+    for (const [who, m] of rows) {
+      lines.push(`  ${(who === "Personify" ? KIND_LABEL[k.kind] : "").padEnd(38)} ${who.padEnd(22)} ${String(m.n).padStart(4)} ${num(m.brier).padStart(6)} ${num(m.ece).padStart(6)} ${pct(m.accuracy).padStart(5)} ${String(m.acts).padStart(5)} ${pct(m.precision).padStart(6)}`);
     }
     const interval = k.delta === null ? "no cases" : `Brier difference ${k.delta >= 0 ? "+" : ""}${k.delta.toFixed(4)} [${k.low!.toFixed(4)}, ${k.high!.toFixed(4)}] over ${k.sessions} session(s)`;
     const why = !k.enough ? ` (not enough data: ${k.n} cases, needs ${MIN_CASES})` : "";

@@ -45,6 +45,7 @@ const WORK_FRAMINGS: Framing[] = [
 ];
 /** Training cases used to pick the baseline's framing. */
 const TUNE = 40;
+const PERMISSION_Q = "The agent asks permission for this. Will the user approve?";
 
 /**
  * Small models lean toward yes. So the baseline isn't handicapped by wording, both framings are tried
@@ -77,7 +78,7 @@ async function framed(llm: LlmClient, memory: string, f: Framing, situation: unk
 }
 
 /** Training cases scored first so Personify's calibrator has labels (as the shipped replay does). */
-const WARMUP = { done: 100, work: 150 };
+const WARMUP = { done: 100, work: 150, permission: 150, question: 100 };
 const MEMORY_CHARS = 6000;
 
 export interface EvalInput {
@@ -97,6 +98,31 @@ export interface EvalInput {
 }
 
 const trainRules = (rules: Rule[], sources: Set<string>): Rule[] => rules.filter((r) => r.sourceDecisionIds.length > 0 && r.sourceDecisionIds.every((id) => sources.has(id)));
+
+/**
+ * How they answered permission prompts before `cut`, approvals included. Listing only refusals (as the
+ * corrections do) makes a memory file that says "no" about a user who approved almost everything.
+ */
+function permissionRecord(decisions: Decision[], cut: string): string[] {
+  const seen = decisions.filter((d) => d.timestamp < cut && isPermissionDecision(d) && d.proposed);
+  if (seen.length === 0) return [];
+  const approved = seen.filter((d) => d.chosen === "accept").length;
+  const by = new Map<string, { yes: number; all: number }>();
+  for (const d of seen) {
+    const k = redactSummary(d.proposed!, 60);
+    const c = by.get(k) ?? { yes: 0, all: 0 };
+    c.all++;
+    if (d.chosen === "accept") c.yes++;
+    by.set(k, c);
+  }
+  const common = [...by.entries()].sort((a, b) => b[1].all - a[1].all).slice(0, 12);
+  return [
+    "## Permission prompts so far",
+    `- approved ${approved} of ${seen.length} (${Math.round((approved / seen.length) * 100)}%)`,
+    ...common.map(([k, c]) => `- ${k}: approved ${c.yes} of ${c.all}`),
+    "",
+  ];
+}
 
 /** Rules, red lines and corrections from before `cut`, in plain text. */
 export function memoryFile(rules: Rule[], redLines: RedLine[], decisions: Decision[], episodes: Episode[], cut: string): string {
@@ -122,6 +148,7 @@ export function memoryFile(rules: Rule[], redLines: RedLine[], decisions: Decisi
     "## Their rules",
     ...(rules.length ? rules.slice(0, 30).map((r) => `- ${r.text}${r.scope.kind === "repo" || r.scope.kind === "repo_phase" ? ` (only in ${r.scope.repo})` : ""}`) : ["- none yet"]),
     "",
+    ...permissionRecord(decisions, cut),
     "## Corrections (newest first)",
   ].join("\n");
   const lines: string[] = [];
@@ -166,6 +193,25 @@ function cutOf(timestamps: string[]): string {
   return s[Math.floor(s.length * SOURCE_SHARE)] ?? "";
 }
 
+/**
+ * The same pooled calibrator Personify gets, fit on the baseline's own raw outputs for training-window
+ * cases (never the test window), returned as a map for the baseline's test outputs.
+ */
+async function calibrateBaseline(domain: string, train: (() => Promise<{ p: number; y: boolean }>)[]): Promise<(p: number) => Promise<number>> {
+  const calibrator = new HierarchicalCalibrator();
+  const key = { user: "local", domain, question_type: "noul" } as const;
+  for (const c of train) {
+    try {
+      const { p, y } = await c();
+      await calibrator.observe(key, { type: "noul", p: clampP(p) }, y);
+    } catch {
+      /* a failed call teaches nothing */
+    }
+  }
+  await calibrator.refitPriors();
+  return async (p) => ((await calibrator.calibrate(key, { type: "noul", p: clampP(p) })).answer as { value: number }).value;
+}
+
 const rate = (ys: boolean[]): number | null => (ys.length ? ys.filter(Boolean).length / ys.length : null);
 
 export async function runEval(o: EvalInput): Promise<KindResult[]> {
@@ -188,6 +234,9 @@ export async function runEval(o: EvalInput): Promise<KindResult[]> {
     const cut = cutOf(decisions.filter(isPermissionDecision).map((d) => d.timestamp));
     const memory = memoryAt(cut).text;
     const byId = new Map(decisions.map((d) => [d.id, d]));
+    const trainPerm = decisions.filter((d) => isPermissionDecision(d) && d.timestamp < cut).sort((a, b) => a.timestamp.localeCompare(b.timestamp)).slice(-WARMUP.permission);
+    progress("permission: baseline calibration", 0, 1);
+    const calibrated = await calibrateBaseline("coding:permission", trainPerm.map((d) => async () => ({ p: await baselineYesNo(o.baseline, memory, requestFor(d).state, PERMISSION_Q), y: d.chosen === "accept" })));
     const pairs: Pair[] = [];
     let failed = r.failed;
     for (const [i, item] of (r.items ?? []).entries()) {
@@ -195,8 +244,8 @@ export async function runEval(o: EvalInput): Promise<KindResult[]> {
       const d = byId.get(item.id)!;
       const req = requestFor(d);
       try {
-        const b = await baselineYesNo(o.baseline, memory, req.state, "The agent asks permission for this. Will the user approve?");
-        pairs.push({ session: o.sessionOf.get(d.id) ?? d.taskId ?? d.timestamp.slice(0, 10), p: item.p, py: item.y, held: item.held, b, by: item.y });
+        const b = await baselineYesNo(o.baseline, memory, req.state, PERMISSION_Q);
+        pairs.push({ session: o.sessionOf.get(d.id) ?? d.taskId ?? d.timestamp.slice(0, 10), p: item.p, py: item.y, held: item.held, b, by: item.y, bc: await calibrated(b) });
       } catch {
         failed++;
       }
@@ -231,6 +280,7 @@ export async function runEval(o: EvalInput): Promise<KindResult[]> {
     const situation = (e: Episode) => ({ goal: e.goal, later_requests: e.redirections, agent_says: redactSummary(e.finalText, 400), ...(e.repo ? { repo: e.repo } : {}) });
     progress("done: baseline wording", 0, 1);
     const framing = await bestFraming(o.baseline, memory.text, DONE_FRAMINGS, train.slice(-TUNE).map((e) => ({ situation: situation(e), y: objectsToWork(e.next) })));
+    const calibrated = await calibrateBaseline("coding:done_baseline", warm.map((e) => async () => ({ p: await framed(o.baseline, memory.text, framing, situation(e)), y: objectsToWork(e.next) })));
     const pairs: Pair[] = [];
     let failed = 0;
     for (const [i, e] of test.entries()) {
@@ -240,7 +290,7 @@ export async function runEval(o: EvalInput): Promise<KindResult[]> {
         const p = ((await calibrator.calibrate(key, { type: "noul", p: raw })).answer as { value: number }).value;
         const b = await framed(o.baseline, memory.text, framing, situation(e));
         const y = objectsToWork(e.next);
-        pairs.push({ session: e.sessionId, p, py: y, held: false, b, by: y });
+        pairs.push({ session: e.sessionId, p, py: y, held: false, b, by: y, bc: await calibrated(b) });
       } catch {
         failed++;
       }
@@ -270,6 +320,10 @@ export async function runEval(o: EvalInput): Promise<KindResult[]> {
       if (x.actual) past.push({ category, ...(x.e.repo ? { repo: x.e.repo } : {}), options: x.q.options, ...(x.q.proposed ? { proposed: x.q.proposed } : {}), chosen: x.actual });
     }
     await calibrator.refitPriors();
+    const calibrated = await calibrateBaseline("coding:question_baseline", train.slice(-WARMUP.question).map((x) => async () => {
+      const c = await baselineChoice(o.baseline, memory.text, x.q);
+      return { p: c.p, y: !x.own && c.choice === x.actual };
+    }));
     const pairs: Pair[] = [];
     let failed = 0;
     for (const [i, x] of test.entries()) {
@@ -279,7 +333,7 @@ export async function runEval(o: EvalInput): Promise<KindResult[]> {
         const s = await scoreQuestion(o.scoring, x.q, category, x.e.repo, past, active(memory.rules, x.e.repo));
         const p = ((await calibrator.calibrate(key(category), { type: "noul", p: clampP(s.raw) })).answer as { value: number }).value;
         const b = await baselineChoice(o.baseline, memory.text, x.q);
-        pairs.push({ session: x.e.sessionId, p, py: !x.own && s.choice === x.actual, held: s.n < 1, b: b.p, by: !x.own && b.choice === x.actual });
+        pairs.push({ session: x.e.sessionId, p, py: !x.own && s.choice === x.actual, held: s.n < 1, b: b.p, by: !x.own && b.choice === x.actual, bc: await calibrated(b.p) });
       } catch {
         failed++;
       }
@@ -308,6 +362,7 @@ export async function runEval(o: EvalInput): Promise<KindResult[]> {
     const evidence = evidenceFrom(train);
     progress("edits: baseline wording", 0, 1);
     const framing = await bestFraming(o.baseline, memory.text, WORK_FRAMINGS, train.slice(-TUNE).map((r) => ({ situation: workState(r, { p: 0, n: 0 }), y: sentBack(r) })));
+    const calibrated = await calibrateBaseline("coding:work_baseline", warm.map((r) => async () => ({ p: await framed(o.baseline, memory.text, framing, workState(r, { p: 0, n: 0 })), y: sentBack(r) })));
     const pairs: Pair[] = [];
     let failed = 0;
     for (const [i, r] of test.entries()) {
@@ -318,7 +373,7 @@ export async function runEval(o: EvalInput): Promise<KindResult[]> {
         // The same view of the change, without Personify's record for those folders: the memory file is the baseline's.
         const b = await framed(o.baseline, memory.text, framing, workState(r, { p: 0, n: 0 }));
         const y = sentBack(r);
-        pairs.push({ session: r.sessionId, p, py: y, held: p >= ACT_AT && !mayActOnWork(prior), b, by: y });
+        pairs.push({ session: r.sessionId, p, py: y, held: p >= ACT_AT && !mayActOnWork(prior), b, by: y, bc: await calibrated(b) });
       } catch {
         failed++;
       }

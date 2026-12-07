@@ -2,7 +2,7 @@
  * OFFLINE BENCHMARK ONLY: `personify eval` with a cloud model as the "agent with a memory file".
  * Nothing the daemon or the CLI loads imports this (test/noCloudLlm.test.ts walks the import graph).
  *
- *   node dist/bench/frontierBaseline.js --send-history [--json <file>] [--limit N]
+ *   node dist/bench/frontierBaseline.js --send-history [--json <file>] [--limit N] [--cap USD]
  *
  * It sends the memory file and short redacted case summaries to the Claude API, so it asks for the
  * flag. The key is read from the environment and never printed. Spend is capped (default $10) across
@@ -79,16 +79,22 @@ export function frontierClient(o: FrontierOptions): LlmClient & { spent(): numbe
 async function main(argv: string[]): Promise<number> {
   const apiKey = process.env.ANTHROPIC_API_KEY;
   if (!argv.includes("--send-history") || !apiKey) {
-    console.log("usage: node dist/bench/frontierBaseline.js --send-history [--json <file>] [--limit N]");
+    console.log("usage: node dist/bench/frontierBaseline.js --send-history [--json <file>] [--limit N] [--cap USD]");
     console.log("Sends your memory file and redacted case summaries to the Claude API. Needs ANTHROPIC_API_KEY.");
     return 1;
   }
   const env = makeEnv(homedir());
-  const baseline = frontierClient({ apiKey, cacheDir: join(env.personifyDir, "bench-cache") });
+  const capArg = argv.includes("--cap") ? Number(argv[argv.indexOf("--cap") + 1]) : CAP_USD;
+  if (!Number.isFinite(capArg) || capArg <= 0) {
+    console.log("--cap needs a dollar amount above 0.");
+    return 1;
+  }
+  const cap = Math.min(capArg, CAP_USD);
+  const baseline = frontierClient({ apiKey, cacheDir: join(env.personifyDir, "bench-cache"), capUsd: cap });
   // A dry run: `status` keeps showing the local comparison.
   const r = await evalCommand([...argv.filter((a) => a !== "--send-history"), "--dry-run"], env, { baseline, baselineName: MODELS.haiku });
   console.log(r.lines.join("\n"));
-  console.log(`\n  Cloud spend so far: $${baseline.spent().toFixed(4)} (cap $${CAP_USD}).`);
+  console.log(`\n  Cloud spend so far: $${baseline.spent().toFixed(4)} (cap $${cap}).`);
   return r.code;
 }
 
