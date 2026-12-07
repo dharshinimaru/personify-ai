@@ -13,7 +13,7 @@ export const JUDGE_TOOL = {
   description:
     "Ask what this developer would do, from their own history, before interrupting them. Pass exactly one of: " +
     "command (a shell command you want to run); diff_summary with paths (a change you made); question with options " +
-    "(something you were going to ask them); done_summary (your claim that the task is finished). Verdict: " +
+    "(something you were going to ask them); done_summary (your claim that the task is finished); risk (a risky action you are about to take); approach (the approach or wider scope you are choosing). Verdict: " +
     "act = go ahead; ask = ask them as you normally would; hold = don't do it without them, or fix it first.",
   inputSchema: {
     type: "object",
@@ -24,6 +24,8 @@ export const JUDGE_TOOL = {
       question: { type: "string", description: "A question you would ask them" },
       options: { type: "array", items: { type: "string" }, description: "The answers you would offer" },
       done_summary: { type: "string", description: "What you say you finished" },
+      risk: { type: "string", description: "A risky action you are about to take, in a sentence (no code)" },
+      approach: { type: "string", description: "The approach you are choosing, or the scope you are widening to, in a sentence (no code)" },
       repo: { type: "string", description: "Repo name or checkout path. Default: where the server runs" },
     },
     additionalProperties: false,

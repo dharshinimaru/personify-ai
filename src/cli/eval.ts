@@ -1,8 +1,8 @@
 /**
  * `personify eval [--limit N] [--dry-run] [--json <file>]`: Personify against "an agent with a memory
  * file", on your newest past decisions. Offline: both sides use the model on this machine. Reads your
- * history (included repos only) and changes nothing except the saved summary and the record of which
- * past changes you kept, both used by `status` and `report`. `--dry-run` saves nothing.
+ * history (included repos only) and changes nothing except the saved summary and the records of which
+ * past changes you kept and how often you pushed back on each kind of agent choice, both used by `status` and `report`. `--dry-run` saves nothing.
  */
 import { existsSync, writeFileSync } from "node:fs";
 import { openSnapshotStore, openStore } from "../daemon/store.js";
@@ -11,6 +11,8 @@ import { OllamaScoringEngine, type ScoringEngine } from "../daemon/localScoring.
 import type { LlmClient } from "../engine/llm.js";
 import { extractDecisionsBySession } from "../ingest/decisions.js";
 import { saveWorkHistory } from "./workHistory.js";
+import { aggregateChoices, CHOICE_RECORD_KEY } from "../engine/behaviour/choice.js";
+import { choicePoints } from "./choices.js";
 import type { SessionHistory } from "../ingest/episodes.js";
 import { loadHistory, parseHistoryTurns } from "./history.js";
 import { runEval } from "./evalCore.js";
@@ -82,6 +84,7 @@ export async function evalCommand(args: string[], env: CliEnv, deps: EvalDeps = 
       try {
         real.setKv(EVAL_KEY, JSON.stringify(summary));
         saveWorkHistory(real, history);
+        real.setKv(CHOICE_RECORD_KEY, JSON.stringify(aggregateChoices(choicePoints(history))));
       } finally {
         real.close();
       }

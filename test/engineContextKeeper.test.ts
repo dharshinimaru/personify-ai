@@ -33,7 +33,7 @@ describe("context keeper render", () => {
     expect(out.split("\n").length).toBeLessThanOrEqual(MAX_LINES);
   });
 
-  it("never exceeds 15 lines and caps rules at 5", () => {
+  it("never exceeds its line budget and caps rules at 5", () => {
     const store = openStore(":memory:");
     captureGoal(store, ev("prompt_submit"), "Goal here now");
     for (let i = 0; i < 4; i++) captureGoal(store, ev("prompt_submit"), `Redirect number ${i} please`);
@@ -70,5 +70,18 @@ describe("context keeper render", () => {
     const out = await keeper.render("s1", "app");
     expect(out).toContain("Verify end to end");
     expect(out).not.toContain("Task goal");
+  });
+});
+
+describe("judge instruction", () => {
+  it("is two lines, comes before the red lines, and survives a full context", () => {
+    const store = openStore(":memory:");
+    captureGoal(store, ev("prompt_submit"), "Goal here now");
+    for (let i = 0; i < 12; i++) store.upsertRule(rule(`r${i}`, { decisionType: "ask_or_proceed", text: `rule text ${i}`, timesSeen: i }));
+    const lines = renderContext(store, "s1", "app").split("\n");
+    const at = lines.findIndex((l) => l.includes("`judge`"));
+    expect(at).toBeGreaterThan(0);
+    expect(lines[at + 1]).toContain("act = go ahead");
+    expect(lines.indexOf("Red lines:")).toBe(at + 2);
   });
 });

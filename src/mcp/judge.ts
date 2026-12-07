@@ -25,6 +25,7 @@ import type { AgentEvent, AgentName, Rule } from "../shared/schema.js";
 import { doneReasonRules } from "../engine/behaviour/done.js";
 import { behaviourMode, calibrate, thresholdFor } from "../engine/behaviour/ledger.js";
 import { neverAnswerReason, pastAnswers, questionCategory, scoreQuestion } from "../engine/behaviour/question.js";
+import { applyChoice, choiceCalibrator, choicePrior, choiceRows, scoreChoice } from "../engine/behaviour/choice.js";
 import { applyWork, mayActOnWork, scoreWork, workCalibrator, workEvidence, workMode, workPrior, workState } from "../engine/behaviour/work.js";
 import type { WorkChange } from "../engine/behaviour/workTypes.js";
 import { DoneCheckDetector, selectActiveRules } from "../engine/doneCheck.js";
@@ -40,6 +41,10 @@ export interface JudgeInput {
   question?: string;
   options?: string[];
   done_summary?: string;
+  /** A risky action you are about to take, in a sentence (no code). */
+  risk?: string;
+  /** The approach you are choosing, or scope you are widening to, in a sentence (no code). */
+  approach?: string;
   /** A repo name, or the path of a checkout. Default: where the server was started. */
   repo?: string;
 }
@@ -66,7 +71,7 @@ export interface JudgeDeps {
 
 export class BadInput extends Error {}
 
-const SHAPES = "give exactly one of: command; diff_summary with paths; question with options; done_summary";
+const SHAPES = "give exactly one of: command; diff_summary with paths; question with options; done_summary; risk; approach";
 
 const ask = (reason: string, evidence: string[] = [], confidence: number | null = null): Judgement => ({ verdict: "ask", confidence, reason, evidence });
 const held = (why: string): Judgement => ({ verdict: "hold", confidence: 1, reason: `This is always theirs to decide: ${why.replace(/_/g, " ").replace(":", ": ")}. Ask before doing it.`, evidence: [] });
@@ -90,13 +95,15 @@ function where(d: JudgeDeps, repo: string | undefined): Where {
 }
 
 export async function judge(d: JudgeDeps, input: JudgeInput): Promise<Judgement> {
-  const kinds = [filled(input.command), filled(input.diff_summary) || input.paths !== undefined, filled(input.question) || input.options !== undefined, filled(input.done_summary)];
+  const kinds = [filled(input.command), filled(input.diff_summary) || input.paths !== undefined, filled(input.question) || input.options !== undefined, filled(input.done_summary), filled(input.risk), filled(input.approach)];
   if (kinds.filter(Boolean).length !== 1) throw new BadInput(SHAPES);
   const w = where(d, filled(input.repo) ? input.repo : undefined);
   if (isOptedOut(w.cwd, d.dir)) return ask("Personify is paused for this repo.");
   try {
     if (filled(input.command)) return await judgeCommand(d, w, input.command);
     if (filled(input.done_summary)) return await judgeDone(d, w, input.done_summary);
+    if (filled(input.risk)) return await judgeChoice(d, w, "risk", input.risk);
+    if (filled(input.approach)) return await judgeChoice(d, w, "approach", input.approach);
     if (kinds[1]) {
       const paths = strings(input.paths);
       if (!filled(input.diff_summary) || !paths?.length) throw new BadInput("diff_summary needs paths (a list of files)");
@@ -204,4 +211,24 @@ async function judgeDiff(d: JudgeDeps, w: Where, summary: string, paths: string[
   if (p >= threshold && mayActOnWork(prior)) return { verdict: "hold", confidence: round(p), reason: "They would likely rewrite or send back this change.", evidence };
   if (p <= 1 - threshold && workMode(d.store, w.repo) === "auto") return { verdict: "act", confidence: round(1 - p), reason: "They would likely keep this change.", evidence };
   return ask(p <= 1 - threshold ? "They would likely keep this, but they haven't turned the work check on." : "Not sure they would keep this change as it is.", evidence, round(1 - p));
+}
+
+/**
+ * A choice the agent is about to make on its own: a risky action, or an approach or scope. Never "act":
+ * proceeding on a choice isn't something they can turn on yet. It says "hold" only when their own record
+ * shows they pushed back on this kind of choice before, and otherwise how it expects them to react.
+ */
+async function judgeChoice(d: JudgeDeps, w: Where, kind: "risk" | "approach", text: string): Promise<Judgement> {
+  const redLines = d.store.getSettings()?.redLines ?? [];
+  const q = { text, options: ["yes", "no"], proposed: "yes", multiSelect: false, guardText: text };
+  const never = neverAnswerReason(q, redLines);
+  if (questionCategory(q) === "destructive" || never) return held(never ?? "destructive");
+  const prior = choicePrior(kind, w.repo, choiceRows(d.store));
+  const rules = selectActiveRules(d.store.listRules({ activeOnly: true }), w.repo, 8);
+  const p = await applyChoice(choiceCalibrator(), await scoreChoice(d.scoring, { kind, did: text, ...(w.repo ? { repo: w.repo } : {}) }, prior, rules));
+  const evidence = prior.n ? [`Pushed back on ${prior.bad} of ${prior.n} earlier ${kind} choices${w.repo ? " (this repo if they have a record, else all)" : ""}.`] : [`No record of their ${kind} choices yet.`];
+  evidence.push(...quote(rules, 2));
+  const threshold = thresholdFor(d.store);
+  if (p >= threshold && prior.bad >= 3) return { verdict: "hold", confidence: round(p), reason: `They have pushed back on this kind of ${kind} choice before. Check with them first.`, evidence };
+  return ask(p <= 1 - threshold ? "They would likely let this stand, but acting on choices without asking isn't turned on." : `Not sure how they would react to this ${kind} choice. Ask them.`, evidence, round(1 - p));
 }

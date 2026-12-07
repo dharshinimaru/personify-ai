@@ -106,6 +106,35 @@ describe("judge", () => {
   });
 });
 
+describe("judge: risk and approach", () => {
+  it("never says act: a choice is held only on their own record of pushing back, else asked", async () => {
+    // No record yet: even a sure model only gets "ask".
+    expect(await judged({ approach: "Replace the queue with a new event bus" }, 0.99)).toMatchObject({ verdict: "ask" });
+    const store = openStore(t.env.dbPath);
+    store.setKv("choice_record", JSON.stringify([{ repo: "app", kind: "risk", n: 12, bad: 11 }]));
+    store.close();
+    const held = await judged({ risk: "Force the migration onto the shared staging database", repo: "app" }, 0.99);
+    expect(held.verdict).toBe("hold"); // destructive wording is held outright
+    const r = await judged({ risk: "Upgrade the framework to the next major version across the app", repo: "app" }, 0.99);
+    expect(r.verdict).toBe("hold"); // their record: pushed back on 11 of 12, and the model agrees
+    expect(r.evidence[0]).toContain("11 of 12");
+    expect((await judged({ risk: "Upgrade the framework to the next major version across the app", repo: "app" }, 0.5)).verdict).toBe("ask");
+  });
+  it("a record of letting choices stand does not unlock acting", async () => {
+    const store = openStore(t.env.dbPath);
+    store.setKv("choice_record", JSON.stringify([{ kind: "approach", n: 30, bad: 0 }]));
+    store.close();
+    const r = await judged({ approach: "Add a helper function in the same file" }, 0.01);
+    expect(r.verdict).toBe("ask");
+    expect(r.reason).toContain("isn't turned on");
+  });
+  it("is one shape at a time, and the tool lists both", async () => {
+    const replies = await talk([call({ risk: "push to main", approach: "use a queue" }, 1), { jsonrpc: "2.0", id: 2, method: "tools/list" }]);
+    expect(replies[0]!.result).toMatchObject({ isError: true });
+    expect(Object.keys(replies[1]!.result.tools[0].inputSchema.properties)).toEqual(expect.arrayContaining(["risk", "approach"]));
+  });
+});
+
 describe("the setup question", () => {
   const io = (yes: boolean, out: string[]) => ({ print: (l = "") => void out.push(l), ask: async () => "", eof: () => false, confirm: async () => yes, close: () => {} });
 
