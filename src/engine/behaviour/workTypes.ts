@@ -49,7 +49,7 @@ export interface ExtraLabel {
   source: LabelSource;
   ts: string;
   repo?: string;
-  kind: "permission" | "work" | "done" | "question";
+  kind: "permission" | "work" | "done" | "question" | "choice";
   /** permission: "Bash: git push"; work/done: a redacted summary; question: the question. */
   subject: string;
   /** Repo-relative paths (work). */
@@ -58,8 +58,12 @@ export interface ExtraLabel {
   proposed?: string;
   /** permission/done: the user said yes. work: the user would send it back (changes requested). */
   yes?: boolean;
-  /** question: the option they picked. */
+  /** question and choice: the option they picked ("depends" when they gave only a condition). */
   chosen?: string;
+  /** choice (deep quiz): which kind of agent choice the question was about. */
+  choiceKind?: "ask_or_proceed" | "risk" | "approach" | "scope" | "done";
+  /** choice: what it depends on, in their words (redacted). */
+  depends?: string;
 }
 
 /** A quiz or review label counts this much against one live answer. */

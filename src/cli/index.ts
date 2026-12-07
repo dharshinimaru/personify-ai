@@ -21,6 +21,7 @@ import { pauseCommand } from "./pauseCmd.js";
 import { redlinesCommand } from "./redlinesCmd.js";
 import { replayCommand } from "./replayCmd.js";
 import { evalCommand } from "./eval.js";
+import { deepQuizCommand } from "./deepQuiz.js";
 import { quizCases, quizCommand, runQuiz } from "./quiz.js";
 import { importReviewsCommand } from "./importReviews.js";
 import { loadHistory } from "./history.js";
@@ -47,7 +48,7 @@ const COMMANDS: Record<string, string> = {
   trust: "the dial per category (auto / ask / always me): `trust <category> auto|ask|me [--repo <name>]`",
   replay: "score your newest past permission prompts with the local model (rules from the older 70% only)",
   eval: "Personify against an agent with a notes file, on your newest past decisions (local, takes a while)",
-  quiz: "8 to 10 short cases from your own work, about 5 minutes",
+  quiz: "8 to 10 short cases from your own work, about 5 minutes; `quiz --deep` is 100 choice questions, resumable",
   "import-reviews": "learn from your pull request reviews: `import-reviews --repo <owner/name>` (read-only, asks first)",
   mcp: "serve `judge` to your agent over stdio, so it can ask what you would do (read-only)",
   redlines: "view and change red lines (things personify never decides for you), without re-running init",
@@ -130,7 +131,7 @@ export async function main(argv: string[]): Promise<number> {
     case "import-reviews": {
       const io = readlinePrompter();
       try {
-        return command === "quiz" ? await quizCommand(env, io) : await importReviewsCommand(rest, env, io);
+        return command === "quiz" ? (rest.includes("--deep") ? await deepQuizCommand(env, io) : await quizCommand(env, io)) : await importReviewsCommand(rest, env, io);
       } finally {
         io.close();
       }

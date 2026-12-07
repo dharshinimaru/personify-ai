@@ -31,7 +31,7 @@ export type QuizCase = Omit<ExtraLabel, "id" | "source" | "ts" | "yes" | "chosen
 const repoName = (r: string | undefined): string => (r ? ` (in ${r})` : "");
 
 /** A command a person can answer about: history also holds fragments such as "(npm run" or "<redacted>". */
-const readable = (subject: string): boolean => /^(\w+: )?[A-Za-z][\w./-]*( [\w:.@=/-]+)*$/.test(subject);
+export const readable = (subject: string): boolean => /^(\w+: )?[A-Za-z][\w./-]*( [\w:.@=/-]+)*$/.test(subject);
 
 /** Repo scripts are real commands of yours even before any history. */
 function scripts(roots: string[]): { subject: string; repo: string }[] {
