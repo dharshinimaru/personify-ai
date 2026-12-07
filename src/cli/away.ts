@@ -51,7 +51,7 @@ export function reportCommand(args: string[], env: CliEnv, now: Date = new Date(
         ? [ongoing, now.toISOString(), `since your last message (${when(ongoing)} UTC)`]
         : hours === undefined && stretch
           ? [stretch.from, stretch.to, `your last time away (${when(stretch.from)} to ${when(stretch.to)} UTC)`]
-          : [new Date(now.getTime() - (hours ?? 24) * 3_600_000).toISOString(), now.toISOString(), `the last ${hours ?? 24} hours`];
+          : [new Date(now.getTime() - (hours ?? 24) * 3_600_000).toISOString(), now.toISOString(), `the last ${hours ?? 24} hours (times in UTC)`];
     return { lines: ["personify report", "", `  While you were away: ${title}`, "", ...renderAway(awaySummary(store, env.personifyDir, from, to))], code: 0 };
   } finally {
     store.close();
