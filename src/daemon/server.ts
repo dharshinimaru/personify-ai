@@ -179,6 +179,7 @@ const AUTO_BUDGET_MS = 2500;
 export function autoCandidate(event: AgentEvent, payload: unknown, store: Store | undefined, deps: HandleDeps): string | null {
   try {
     if (!store || !deps.dogfood || event.kind !== "permission_request" || !event.tool) return null;
+    if (event.tool.name === "AskUserQuestion") return null; // "allow" would not answer it
     const type = permissionType(event);
     if (modeOf(store, type) !== "auto") return null;
     const p = payload as Record<string, unknown> | null;

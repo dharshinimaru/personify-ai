@@ -21,6 +21,7 @@ import { dirname, join } from "node:path";
 import type { AgentEvent, AutonomySetting, DecisionType, RedLine } from "../shared/schema.js";
 import { classify } from "../ingest/decisions.js";
 import { credentialEscalation } from "../engine/gate.js";
+import { neverAnswerReason, questionsFromTool } from "../engine/behaviour/questionGuard.js";
 
 export const LOG_FILE = "permission-log.jsonl";
 export const OFFERS_FILE = "auto-offers.json";
@@ -113,7 +114,13 @@ function globToRegExp(glob: string): RegExp {
 export function neverAutoReason(event: AgentEvent, type: DecisionType, redLines: RedLine[], raw?: Record<string, unknown>): string | null {
   const t = event.tool;
   if (!t) return "no_tool";
-  if (t.name === "AskUserQuestion") return "question";
+  if (t.name === "AskUserQuestion") {
+    // Answering happens in the engine (per question category). These are the ones nobody may answer.
+    const questions = questionsFromTool(raw ?? t.input);
+    if (questions.length === 0) return "question";
+    const why = questions.map((q) => neverAnswerReason(q, redLines)).find((w) => w !== null);
+    return why ? `question:${why}` : null;
+  }
   if (NEVER_AUTO.has(type)) return type;
   const cred = credentialEscalation({ tool: t.name, input: raw ?? (t.input as Record<string, unknown>) });
   if (cred) return `credential:${cred.rule}`;
