@@ -1,0 +1,20 @@
+[
+ {
+  "id": 130,
+  "state": "CHANGES_REQUESTED",
+  "body": "",
+  "submitted_at": "2026-11-13T10:00:00Z",
+  "user": {
+   "login": "reviewer-a"
+  }
+ },
+ {
+  "id": 131,
+  "state": "APPROVED",
+  "body": "Looks good to me overall",
+  "submitted_at": "2026-11-13T12:00:00Z",
+  "user": {
+   "login": "reviewer-b"
+  }
+ }
+]

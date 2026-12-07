@@ -41,7 +41,8 @@ export function confirmRule(env: CliEnv, idOrPrefix: string): { lines: string[];
     }
     const rule = matches[0]!;
     if (rule.confirmedByUser) return { lines: [`  Already confirmed: ${rule.text}`], ok: true };
-    store.upsertRule({ ...rule, confirmedByUser: true });
+    // A proposed rule (from PR reviews) is off until you say it's yours.
+    store.upsertRule({ ...rule, confirmedByUser: true, active: true });
     return { lines: [`  Confirmed: ${rule.text}`], ok: true };
   } finally {
     store.close();

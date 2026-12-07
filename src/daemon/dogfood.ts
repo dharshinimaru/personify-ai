@@ -34,7 +34,7 @@ import {
 import { classifyReply, objectsToResult, parseAskAnswers } from "./dogfoodReplies.js";
 import { describeUse, isCorrection } from "../ingest/decisions.js";
 import { LocalDecider } from "./localDecider.js";
-import { priorFromDecisions, priorFromLog } from "./actionPrior.js";
+import { priorFromDecisions, priorFromLog, priorFromQuiz } from "./actionPrior.js";
 import { OllamaScoringEngine, type ScoringEngine } from "./localScoring.js";
 import { createLocalLlm, resolveLocalLlmConfig } from "../engine/localLlm.js";
 import type { Store } from "./store.js";
@@ -505,7 +505,7 @@ export function loadDogfood(
     const engine = opts.engine ?? new OllamaScoringEngine(createLocalLlm(resolveLocalLlmConfig({ dir, env: opts.env })));
     const tracker = (agentName: AgentName): Dogfood => {
       // The user's own answers per action in this agent. Past history is Claude Code's, so only it starts with one.
-      const prior = priorFromLog(readRecords(dir, agentName), agentName === "claude_code" ? priorFromDecisions(store.listDecisions()) : undefined);
+      const prior = priorFromLog(readRecords(dir, agentName), agentName === "claude_code" ? priorFromQuiz(store.listLabels("quiz"), priorFromDecisions(store.listDecisions())) : undefined);
       const client = new LocalDecider({
         engine,
         store,

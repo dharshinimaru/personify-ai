@@ -20,6 +20,7 @@
  *    feed on its own answers.
  */
 import type { Decision } from "../shared/schema.js";
+import { EXTRA_WEIGHT, type ExtraLabel } from "../engine/behaviour/workTypes.js";
 import { describeUse } from "../ingest/decisions.js";
 import { KNOWN_TOOLS } from "./normalize/redactCommand.js";
 import { isUserDecision, type PermissionRecord } from "./autoAnswer.js";
@@ -95,11 +96,12 @@ export function isPermissionDecision(d: Decision): boolean {
 export class ActionPrior {
   private readonly counts = new Map<string, { approved: number; rejected: number }>();
 
-  observe(key: string | null, approved: boolean): void {
+  /** `weight` below 1 for answers that weren't given live (the setup quiz). */
+  observe(key: string | null, approved: boolean, weight = 1): void {
     if (!key) return;
     const c = this.counts.get(key) ?? { approved: 0, rejected: 0 };
-    if (approved) c.approved++;
-    else c.rejected++;
+    if (approved) c.approved += weight;
+    else c.rejected += weight;
     this.counts.set(key, c);
   }
 
@@ -136,6 +138,12 @@ export class ActionPrior {
 /** Counts the user's past permission answers from history decisions (optionally only those before `before`). */
 export function priorFromDecisions(decisions: Decision[], into: ActionPrior = new ActionPrior()): ActionPrior {
   for (const d of decisions) if (isPermissionDecision(d)) into.observe(keyOfDescription(d.proposed), d.chosen === "accept");
+  return into;
+}
+
+/** The setup quiz's command answers, each counting for less than a live one. */
+export function priorFromQuiz(labels: ExtraLabel[], into: ActionPrior = new ActionPrior()): ActionPrior {
+  for (const l of labels) if (l.source === "quiz" && l.kind === "permission" && l.yes !== undefined) into.observe(keyOfDescription(l.subject), l.yes, EXTRA_WEIGHT);
   return into;
 }
 

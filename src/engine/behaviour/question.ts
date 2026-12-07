@@ -8,7 +8,8 @@
 import type { Rule } from "../../shared/schema.js";
 import type { ScoringEngine } from "../../daemon/localScoring.js";
 import { PRIOR_K } from "../../daemon/actionPrior.js";
-import { redactSummary } from "../../ingest/decisions.js";
+import { classify, redactSummary } from "../../ingest/decisions.js";
+import { EXTRA_WEIGHT } from "./workTypes.js";
 import type { Store } from "../../daemon/store.js";
 import type { AgentQuestion } from "./questionGuard.js";
 
@@ -22,6 +23,8 @@ export interface PastAnswer {
   options: string[];
   proposed?: string;
   chosen: string;
+  /** Below 1 for answers not given live (the setup quiz). Default 1. */
+  weight?: number;
 }
 
 /** The user's own earlier answers: from scanned history and from live questions. */
@@ -46,6 +49,11 @@ export function pastAnswers(store: Store): PastAnswer[] {
     if (!r.answer || !r.options || r.source === "replay") continue;
     out.push({ category: r.category, ...(r.repo ? { repo: r.repo } : {}), options: r.options, ...(r.options[0] === "yes" ? { proposed: "yes" } : {}), chosen: r.answer });
   }
+  for (const l of store.listLabels("quiz")) {
+    if (l.kind !== "question" || !l.chosen || !l.options) continue;
+    const category = classify(l.subject, ...l.options);
+    out.push({ category: category === "done_ness" || category === "destructive" ? "ask_or_proceed" : category, ...(l.repo ? { repo: l.repo } : {}), options: l.options, ...(l.proposed ? { proposed: l.proposed } : {}), chosen: l.chosen, weight: EXTRA_WEIGHT });
+  }
   return out;
 }
 
@@ -67,6 +75,8 @@ export interface OptionPrior {
   evidence: Record<string, string>;
 }
 
+const total = (xs: PastAnswer[]): number => xs.reduce((n, p) => n + (p.weight ?? 1), 0);
+
 export function optionPrior(q: AgentQuestion, category: string, repo: string | undefined, past: PastAnswer[]): OptionPrior {
   let similar = past.filter((p) => p.category === category);
   const local = similar.filter((p) => repo && p.repo === repo);
@@ -76,7 +86,7 @@ export function optionPrior(q: AgentQuestion, category: string, repo: string | u
   const byLabel = q.options.map((o) => {
     // "yes"/"no" are the same words in every question; only their rate as the suggestion means anything.
     const offered = yesNo ? [] : similar.filter((p) => p.options.some((x) => similarLabel(x, o)));
-    return { o, n: offered.length, k: offered.filter((p) => similarLabel(p.chosen, o)).length };
+    return { o, n: total(offered), k: total(offered.filter((p) => similarLabel(p.chosen, o))) };
   });
   const evidence: Record<string, string> = {};
   const dist: Record<string, number> = {};
@@ -88,8 +98,8 @@ export function optionPrior(q: AgentQuestion, category: string, repo: string | u
     }
   } else {
     const suggested = similar.filter((p) => p.proposed);
-    const k = suggested.filter((p) => similarLabel(p.chosen, p.proposed!)).length;
-    const n = suggested.length;
+    const k = total(suggested.filter((p) => similarLabel(p.chosen, p.proposed!)));
+    const n = total(suggested);
     const r = (k + 1) / (n + 2);
     for (const o of q.options) {
       dist[o] = o === q.proposed ? r : (1 - r) / (q.options.length - 1);

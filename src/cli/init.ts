@@ -57,6 +57,8 @@ export interface InitDeps {
   pathVar?: string;
   /** launchctl access for "start at login". Omit to skip the step (tests); the CLI passes the real one. */
   loginItem?: LoginItemDeps;
+  /** The optional quiz in step 3. Omit to skip it (tests); the CLI passes the real one. */
+  quiz?: (store: Store, includedRepos: string[]) => Promise<void>;
   /** Overrides the history replay (tests). Default: replay with the local model. */
   replay?: (store: Store) => Promise<ReplayResult | undefined>;
 }
@@ -238,6 +240,10 @@ export async function runInit(deps: InitDeps): Promise<InitResult> {
     if (deps.replay) await deps.replay(store);
     else await tryOnHistory(store, env, llm, io);
     io.print(replaySentence(readRecords(env.personifyDir)));
+    // Optional, and never part of --yes: it only means something if you answer it yourself.
+    if (deps.quiz && !yes && (await io.confirm("  Answer about 10 quick cases from your own work, to teach it faster (about 5 minutes)?"))) {
+      await deps.quiz(store, consent.includedRepos);
+    }
     io.print();
 
     // 4. Red lines

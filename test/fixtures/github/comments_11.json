@@ -1,0 +1,11 @@
+[
+ {
+  "pull_request_review_id": 110,
+  "path": "src/api/orders.ts",
+  "diff_hunk": "@@ SECRETHUNK",
+  "body": "Please move this logic out of the handler into core.\n```ts\nconst SECRETSUGGESTION = 1\n```",
+  "user": {
+   "login": "reviewer-a"
+  }
+ }
+]
