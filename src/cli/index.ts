@@ -23,6 +23,7 @@ import { replayCommand } from "./replayCmd.js";
 import { readlinePrompter } from "./io.js";
 import { confirmRule, listRulesLines } from "./rulesCmd.js";
 import { statusLines } from "./status.js";
+import { saveUserName, userName } from "../engine/localLlm.js";
 
 const COMMANDS: Record<string, string> = {
   init: "detect agents, consent, learn from history, review rules, red lines, connect hooks",
@@ -30,11 +31,12 @@ const COMMANDS: Record<string, string> = {
   rules: "list rules (id, strength, scope, active); `rules confirm <id>` to confirm one",
   inbox: "decisions made for you, escalations, drift caught",
   forget: "delete one rule (`forget <id>`), one repo's decisions and rules (`forget --repo <name>`), or `forget --all [--yes]` to wipe everything",
-  auto: "which permission prompts personify could answer for you; `auto on <type>` / `auto off <type>`",
+  auto: "what personify could decide for you; `auto on <type>` / `auto off <type>`",
   replay: "score your newest past permission prompts with the local model (rules from the older 70% only)",
   redlines: "view and change red lines (things personify never decides for you), without re-running init",
   audit: "count the signals in your history (corrections, done claims, questions, ...); read-only",
   model: "the local model that learns your rules: `model` checks it, `model set <name>` changes it",
+  name: "the name personify uses for you in messages to the agent: `name <your name>`",
   pause: "`pause --repo <path>`: personify answers allow and logs nothing for that repo (or add a .personify-off file)",
   disconnect: "remove personify hooks and stop the daemon (keeps your data)",
 };
@@ -92,6 +94,12 @@ export async function main(argv: string[]): Promise<number> {
       const r = await replayCommand(rest, env);
       print(r.lines);
       return r.code;
+    }
+    case "name": {
+      const name = rest.join(" ").trim();
+      if (name) saveUserName(name, { dir: env.personifyDir });
+      print([`personify will call you "${userName({ dir: env.personifyDir })}" in messages to the agent.`]);
+      return 0;
     }
     case "audit": {
       const r = await auditCommand(env);

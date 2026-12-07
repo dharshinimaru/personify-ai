@@ -11,6 +11,7 @@ import { DECISION_TYPES, USER_ID } from "./init.js";
 import type { CliEnv } from "./env.js";
 import { realDaemon, type DaemonControl } from "./daemonControl.js";
 import { AGENT_LABEL, hooksInstalled } from "./hooksState.js";
+import { behaviourStateLines } from "./behaviourLines.js";
 import { resolveLocalLlmConfig } from "../engine/localLlm.js";
 import { startsAtLogin } from "./loginItem.js";
 import { NEVER_AUTO, TYPE_LABEL, PROMOTION, allStatuses, promotionStatus, readRecords, readyLine, type TypeStatus } from "../daemon/autoAnswer.js";
@@ -73,6 +74,8 @@ export async function statusLines(env: CliEnv, daemon: DaemonControl = realDaemo
       lines.push("", "  Ready to answer for you (nothing changes until you turn it on)");
       for (const s of ready) lines.push(`    ${readyLine(s)}`);
     }
+
+    lines.push("", "  Deciding as you (Claude Code only; nothing happens until you turn one on)", ...behaviourStateLines(store));
 
     lines.push("", "  Red lines");
     lines.push("    " + withCredentialLine(settings?.redLines ?? []).map(describeRedLine).join(", "));

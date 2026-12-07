@@ -73,6 +73,16 @@ export function resolveLocalLlmConfig(opts: Opts = {}): LocalLlmConfig & { sourc
 /** Saves the URL and model to <.personify dir>/config (0600), keeping every other line. */
 export function saveLocalLlmConfig(cfg: LocalLlmConfig, opts: Opts = {}): void {
   if (!isLoopbackUrl(cfg.url)) throw new Error("the local model URL must be on this machine (localhost or 127.0.0.1)");
+  writeConfig({ [URL_VAR]: cfg.url.replace(/\/+$/, ""), [MODEL_VAR]: cfg.model }, opts);
+}
+
+/** Saves the name personify uses for you in messages to the agent. */
+export function saveUserName(name: string, opts: Opts = {}): void {
+  writeConfig({ [USER_NAME_VAR]: name.replace(/[^\p{L}\p{N} .'-]/gu, "").trim().slice(0, 40) }, opts);
+}
+
+/** Sets these keys in the config file (mode 0600), keeping every other line. */
+function writeConfig(values: Record<string, string>, opts: Opts): void {
   const path = configPath(opts.dir);
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   let existing = "";
@@ -81,12 +91,13 @@ export function saveLocalLlmConfig(cfg: LocalLlmConfig, opts: Opts = {}): void {
   } catch {
     /* new file */
   }
+  const names = Object.keys(values).join("|");
   const kept = existing
     .split(/\r?\n/)
-    .filter((l) => !new RegExp(`^\\s*(?:export\\s+)?(?:${URL_VAR}|${MODEL_VAR})\\s*=`).test(l))
+    .filter((l) => !new RegExp(`^\\s*(?:export\\s+)?(?:${names})\\s*=`).test(l))
     .join("\n")
     .replace(/\n+$/, "");
-  const lines = [kept, `${URL_VAR}=${cfg.url.replace(/\/+$/, "")}`, `${MODEL_VAR}=${cfg.model}`].filter((l) => l.length > 0);
+  const lines = [kept, ...Object.entries(values).map(([k, v]) => `${k}=${v}`)].filter((l) => l.length > 0);
   const tmp = `${path}.tmp-${process.pid}`;
   writeFileSync(tmp, `${lines.join("\n")}\n`, { mode: 0o600 });
   chmodSync(tmp, 0o600);

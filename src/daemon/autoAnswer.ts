@@ -237,11 +237,14 @@ export const TYPE_LABEL: Record<string, string> = {
   file_placement: "file edits",
   ask_or_proceed: "routine commands and edits",
   destructive: "destructive actions",
-  done_ness: "done checks",
+  done_ness: "commands about finishing",
 };
 
+/** The name `personify auto on` takes for a permission type. "done_ness" there means the done check. */
+export const autoName = (type: DecisionType): string => (type === "done_ness" ? "done_prompts" : type);
+
 export function readyLine(s: TypeStatus): string {
-  return `${TYPE_LABEL[s.type] ?? s.type}: right ${s.rightWhenActing} of ${s.wouldAct} times it would have answered. Turn on with \`personify auto on ${s.type}\`.`;
+  return `${TYPE_LABEL[s.type] ?? s.type}: right ${s.rightWhenActing} of ${s.wouldAct} times it would have answered. Turn on with \`personify auto on ${autoName(s.type)}\`.`;
 }
 
 // ─── modes and offers ──────────────────────────────────────────────────

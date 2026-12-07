@@ -43,7 +43,7 @@ export function pastAnswers(store: Store): PastAnswer[] {
     });
   }
   for (const r of store.listBehaviour({ behaviour: "question" })) {
-    if (!r.answer || !r.options) continue;
+    if (!r.answer || !r.options || r.source === "replay") continue;
     out.push({ category: r.category, ...(r.repo ? { repo: r.repo } : {}), options: r.options, ...(r.options[0] === "yes" ? { proposed: "yes" } : {}), chosen: r.answer });
   }
   return out;

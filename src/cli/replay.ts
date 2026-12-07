@@ -22,6 +22,7 @@ import type { Decision, DecisionType } from "../shared/schema.js";
 import { createLocalLlm, resolveLocalLlmConfig } from "../engine/localLlm.js";
 import type { CliEnv } from "./env.js";
 import type { DecideRequest } from "../shared/decision.js";
+import { metricsFor, type TypeMetrics } from "./replayMetrics.js";
 
 export const SOURCE_SHARE = 0.7;
 export const MIN_PERMISSION_DECISIONS = 10;
@@ -47,6 +48,10 @@ export interface ReplayResult {
   summary: ReplaySummary;
   /** How the whole history was answered: the labelled data every number here rests on. */
   signals: SignalBreakdown;
+  /** Acts, precision, abstains, caught refusals, Brier and ECE per permission type. */
+  metrics: TypeMetrics[];
+  /** Squared error of each replayed prediction, in order (for comparing engines). */
+  errors: number[];
 }
 
 export interface ReplaySummary {
@@ -110,7 +115,7 @@ export async function replayHistory(o: ReplayOptions): Promise<ReplayResult> {
   const all = o.store.listDecisions().filter(isPermissionDecision);
   const { source, replay: newest } = splitByTime(all);
   const signals = signalBreakdown(o.store.listDecisions());
-  const base = { signals, found: all.length, sourceCount: source.length, replayed: 0, failed: 0, failureReasons: [] as string[], rulesUsed: 0, types: [] as TypeStatus[], summary: emptySummary() };
+  const base = { signals, found: all.length, sourceCount: source.length, replayed: 0, failed: 0, failureReasons: [] as string[], rulesUsed: 0, types: [] as TypeStatus[], summary: emptySummary(), metrics: [] as TypeMetrics[], errors: [] as number[] };
   if (all.length < MIN_PERMISSION_DECISIONS) return { status: "too_few", ...base };
   if (!o.dryRun && readRecords(o.dir).some((r) => r.source === "replay")) return { status: "already_replayed", ...base };
 
@@ -178,7 +183,10 @@ export async function replayHistory(o: ReplayOptions): Promise<ReplayResult> {
     if (r.outcome === "accepted") summary.rightWhenActing++;
     else summary.wrongActs.push({ what: r.what ?? "", p: r.p });
   }
-  return { status, found: all.length, sourceCount: source.length, replayed: written.length, failed, failureReasons: reasons, rulesUsed: rules.length, types, summary, signals };
+  const metrics = types.map((t) =>
+    metricsFor(`permission:${t.type}`, "permission", written.filter((r) => r.type === t.type).map((r) => ({ p: r.p, threshold: r.threshold, y: r.outcome === "accepted" }))),
+  );
+  return { status, found: all.length, sourceCount: source.length, replayed: written.length, failed, failureReasons: reasons, rulesUsed: rules.length, types, summary, signals, metrics, errors: written.map((r) => (r.p - (r.outcome === "accepted" ? 1 : 0)) ** 2) };
 }
 
 /** One line saying why a scoring call failed: timeout, HTTP error, or what the model said instead of JSON. */
