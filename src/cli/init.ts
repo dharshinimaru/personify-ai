@@ -26,10 +26,9 @@ import { replayHistory, type ReplayResult } from "./replay.js";
 import { memoEngine } from "./replayCmd.js";
 import { OllamaScoringEngine } from "../daemon/localScoring.js";
 import { modelCheck, nodeCheck, realChecks, type SystemChecks } from "./prereqs.js";
-import { neededSentence } from "./progress.js";
+import { leadType, neededSentence } from "./progress.js";
 import { AGENT_LABEL } from "./hooksState.js";
-import { promotionStatus, readRecords, wouldAnswer, type PermissionRecord } from "../daemon/autoAnswer.js";
-import { gatesFor, trustLevel } from "../daemon/trust.js";
+import { autoName, readRecords, wouldAnswer, type PermissionRecord } from "../daemon/autoAnswer.js";
 import { signalBreakdown } from "../ingest/decisions.js";
 
 export const USER_ID = "local";
@@ -95,9 +94,11 @@ export interface DoneInfo {
   connect: ConnectResult | undefined;
   /** "It needs about N more ..." (cli/progress.ts). */
   needed: string;
+  /** What `personify auto on` takes (cli/progress.ts leadType). */
+  name?: string;
 }
 
-export function doneScreen({ connect, needed }: DoneInfo): string[] {
+export function doneScreen({ connect, needed, name = "ask_or_proceed" }: DoneInfo): string[] {
   const connected = connect?.connected ?? [];
   if (connected.length === 0) {
     return [
@@ -117,7 +118,7 @@ export function doneScreen({ connect, needed }: DoneInfo): string[] {
     "  · Personify guesses each prompt silently and keeps score.",
     `  · ${needed}`,
     "  · You'll get a notification when it's ready. Then run:",
-    "      personify auto on ask_or_proceed",
+    `      personify auto on ${name}`,
     ...(connected.some((a) => a !== "claude_code")
       ? ["  · It scores and answers Claude Code prompts only. In Cursor and Codex it keeps your red lines."]
       : []),
@@ -254,9 +255,9 @@ export async function runInit(deps: InitDeps): Promise<InitResult> {
     const connect = await connectStep(io, env, { claude_code: detection.agents.claudeCode, cursor: detection.agents.cursor, codex: detection.agents.codex }, daemon, deps.pathVar, deps.loginItem, yes);
     io.print();
 
-    const gates = gatesFor(trustLevel(store, "ask_or_proceed"));
-    const status = promotionStatus(readRecords(env.personifyDir), "ask_or_proceed", gates);
-    for (const l of doneScreen({ connect, needed: status.ready ? "It is ready to help now." : neededSentence(status, gates) })) io.print(l);
+    const lead = leadType(readRecords(env.personifyDir), store, DECISION_TYPES);
+    const needed = !lead ? "You set every kind of prompt to always ask you (`personify trust` changes that)." : lead.status.ready ? "It is ready to help now." : neededSentence(lead.status, lead.gates);
+    for (const l of doneScreen({ connect, needed, ...(lead ? { name: autoName(lead.type) } : {}) })) io.print(l);
     return { completed: true, connect, rules: scanned.rules.length, decisions: scanned.decisions.length, includedRepos: consent.includedRepos };
   } finally {
     store.close();

@@ -1,5 +1,6 @@
 /** The first lines of `personify status`: for each thing that can be turned on, where it stands. */
-import { autoName, NEVER_AUTO, promotionStatus, readRecords, type Gates, type TypeStatus } from "../daemon/autoAnswer.js";
+import { leadType } from "./progress.js";
+import { autoName, NEVER_AUTO, promotionStatus, readRecords, TYPE_LABEL, type Gates, type TypeStatus } from "../daemon/autoAnswer.js";
 import type { Store } from "../daemon/store.js";
 import { gatesFor, trustLevel } from "../daemon/trust.js";
 import { BEHAVIOUR_KEYS, parseBehaviourKey } from "../engine/behaviour/keys.js";
@@ -71,9 +72,10 @@ function permissionBlock(dir: string, store: Store, types: DecisionType[], now: 
     const first = ready.find((c) => c.status.type === "ask_or_proceed") ?? ready[0]!;
     return [row(title, `READY · run: personify auto on ${first.name}`), ...ready.filter((c) => c !== first).map((c) => `${indent}Also ready: personify auto on ${c.name}`)];
   }
-  const main = candidates.find((c) => c.status.type === "ask_or_proceed") ?? (candidates.length ? closest(candidates) : undefined);
-  if (!main) return [row(title, "OFF · you set these to always ask you")];
-  return watching(title, main, "prompts", "You'll get a notification when it's ready.");
+  const lead = leadType(records, store, types);
+  if (!lead) return [row(title, "OFF · you set these to always ask you")];
+  const [first, second] = watching(title, { name: autoName(lead.type), status: lead.status, gates: lead.gates }, "prompts", "You'll get a notification when it's ready.");
+  return [first!, `${second} (${TYPE_LABEL[lead.type] ?? lead.type})`];
 }
 
 function behaviourBlock(store: Store, title: string, kind: BehaviourKind, did: string, now: number): string[] {

@@ -80,6 +80,15 @@ describe("status progress", () => {
     expect(out).toContain("You'll get a notification when it's ready.");
   });
 
+  it("reports the kind your prompts mostly are, by name", async () => {
+    t = tempHome();
+    setUp();
+    write(Array.from({ length: 20 }, (_, i) => rec(i, { type: "library_choice", source: "replay" })));
+    const out = await status();
+    expect(out).toContain("20 of 50 answered prompts");
+    expect(out).toContain("(package and library commands)");
+  });
+
   it("says READY with the command", async () => {
     t = tempHome();
     setUp();
