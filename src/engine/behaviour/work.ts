@@ -96,10 +96,10 @@ export function workState(change: WorkChange, prior: WorkPrior): Record<string, 
 export const WORK_QUESTION = "Will this person edit or reject this change?";
 
 /** Throws when the model is unusable; the caller then does nothing. */
-export async function scoreWork(engine: ScoringEngine, change: WorkChange, prior: WorkPrior, rules: Rule[] = []): Promise<number> {
+export async function scoreWork(engine: ScoringEngine, change: WorkChange, prior: WorkPrior, rules: Rule[] = [], state: Record<string, unknown> = workState(change, prior)): Promise<number> {
   const out = await engine.score({
     domain: "coding",
-    state: workState(change, prior),
+    state,
     questions: { rework: { type: "noul", instructions: WORK_QUESTION } },
     userState: rules.length
       ? { user: "local", domain: "coding", preferences: rules.slice(0, 8).map((r) => ({ text: r.text, support: 3, contradictions: 0, verified: true })), recent_decision_ids: [], stated_goals: [], updated_at: new Date().toISOString() }

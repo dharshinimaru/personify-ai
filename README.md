@@ -131,17 +131,41 @@ When Personify is unsure, it asks. When its daemon or model is down, hooks step 
 | `personify replay` | Score your recent past prompts and turns with the local model; `--dry-run` writes nothing |
 | `personify quiz` | Ten quick cases for a head start. Quiz answers count less than live ones, and never toward ready |
 | `personify import-reviews --repo <owner/name>` | Learn from your pull request reviews (read-only, through your `gh` login; asks first) |
+| `personify mcp` | A read-only MCP tool, `judge`, your agent can call to ask what you'd do (see below) |
 | `personify eval` | Personify against an agent with a notes file, on your newest 30% of decisions (read-only, local) |
 | `personify model` | Check the local model; `model set <name>` to change it |
 | `personify pause --repo <path>` | Ignore one repo (or add a `.personify-off` file to it) |
 | `personify disconnect` | Remove hooks and stop the daemon (keeps your data) |
 | `personify forget` | Delete one rule, one repo's data (`--repo <name>`), or everything (`--all`) |
 
+## Let your agent ask first
+
+`personify mcp` is a local MCP server with one tool, `judge`. The agent passes one of a command, a summary of a change with its paths, a question with options, or its "done" claim, and gets back `act`, `ask` or `hold` with a confidence, a reason and what that rests on. `act` only for kinds you turned on; red lines, credentials and destructive actions are always `hold`. It reads, and never records or learns.
+
+```
+claude mcp add personify -- personify mcp
+```
+
+Cursor (`mcp.json`):
+
+```json
+{ "mcpServers": { "personify": { "command": "personify", "args": ["mcp", "--agent", "cursor"] } } }
+```
+
+Codex (`config.toml`):
+
+```toml
+[mcp_servers.personify]
+command = "personify"
+args = ["mcp", "--agent", "codex"]
+```
+
 ## Uninstall
 
 ```bash
 personify disconnect        # remove hooks, stop the daemon, remove start-at-login
 personify forget --all      # delete everything in ~/.personify
+claude mcp remove personify # only if you added the MCP tool
 npm rm -g personify-ai
 ollama rm qwen3.5:4b        # optional
 ```

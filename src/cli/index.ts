@@ -24,6 +24,8 @@ import { evalCommand } from "./eval.js";
 import { quizCases, quizCommand, runQuiz } from "./quiz.js";
 import { importReviewsCommand } from "./importReviews.js";
 import { loadHistory } from "./history.js";
+import { mcpCommand, offerMcp } from "./mcp.js";
+import { execFileSync } from "node:child_process";
 import type { Store } from "../daemon/store.js";
 import { readlinePrompter } from "./io.js";
 import { confirmRule, listRulesLines } from "./rulesCmd.js";
@@ -47,6 +49,7 @@ const COMMANDS: Record<string, string> = {
   eval: "Personify against an agent with a notes file, on your newest past decisions (local, takes a while)",
   quiz: "8 to 10 short cases from your own work, about 5 minutes",
   "import-reviews": "learn from your pull request reviews: `import-reviews --repo <owner/name>` (read-only, asks first)",
+  mcp: "serve `judge` to your agent over stdio, so it can ask what you would do (read-only)",
   redlines: "view and change red lines (things personify never decides for you), without re-running init",
   audit: "count the signals in your history (corrections, done claims, questions, ...); read-only",
   model: "the local model that learns your rules: `model` checks it, `model set <name>` changes it",
@@ -76,7 +79,8 @@ export async function main(argv: string[]): Promise<number> {
       const io = readlinePrompter();
       try {
         const quiz = async (store: Store, roots: string[]): Promise<void> => void (await runQuiz(store, io, quizCases(store, await loadHistory(env, roots).catch(() => []), roots)));
-        const r = await runInit({ io, env, yes, quiz, ...login });
+        const mcp = (agents: Parameters<typeof offerMcp>[1]): Promise<void> => offerMcp(io, agents, (args) => void execFileSync("claude", args, { stdio: "ignore", timeout: 30_000 }));
+        const r = await runInit({ io, env, yes, quiz, mcp, ...login });
         // Declining at a question is a normal exit; with --yes, not finishing is a failure.
         return yes && !r.completed ? 1 : 0;
       } finally {
@@ -131,6 +135,8 @@ export async function main(argv: string[]): Promise<number> {
         io.close();
       }
     }
+    case "mcp":
+      return mcpCommand(rest, env);
     case "name": {
       const name = rest.join(" ").trim();
       if (name) saveUserName(name, { dir: env.personifyDir });

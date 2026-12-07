@@ -34,7 +34,7 @@ import {
 import { classifyReply, objectsToResult, parseAskAnswers } from "./dogfoodReplies.js";
 import { describeUse, isCorrection } from "../ingest/decisions.js";
 import { LocalDecider } from "./localDecider.js";
-import { priorFromDecisions, priorFromLog, priorFromQuiz } from "./actionPrior.js";
+import { priorFromDecisions, priorFromLog, priorFromQuiz, type ActionPrior } from "./actionPrior.js";
 import { OllamaScoringEngine, type ScoringEngine } from "./localScoring.js";
 import { createLocalLlm, resolveLocalLlmConfig } from "../engine/localLlm.js";
 import type { Store } from "./store.js";
@@ -487,6 +487,20 @@ export class Dogfood {
  * Build the dogfood tracker. Given a daemon store, decisions are made locally by `LocalDecider` with a
  * model on this machine. Null = disabled.
  */
+/** The shipped permission decision for one agent: its history prior, calibrator and rules. */
+export function deciderFor(store: Store, dir: string, agentName: AgentName, engine: ScoringEngine): { client: LocalDecider; prior: ActionPrior } {
+  // The user's own answers per action in this agent. Past history is Claude Code's, so only it starts with one.
+  const prior = priorFromLog(readRecords(dir, agentName), agentName === "claude_code" ? priorFromQuiz(store.listLabels("quiz"), priorFromDecisions(store.listDecisions())) : undefined);
+  const client = new LocalDecider({
+    engine,
+    store,
+    prior,
+    agent: agentName,
+    rules: (type) => store.listRules({ activeOnly: true }).filter((r) => r.decisionType === type).map((r) => r.text),
+  });
+  return { client, prior };
+}
+
 export function loadDogfood(
   opts: {
     dir?: string;
@@ -504,15 +518,7 @@ export function loadDogfood(
     const store = opts.store;
     const engine = opts.engine ?? new OllamaScoringEngine(createLocalLlm(resolveLocalLlmConfig({ dir, env: opts.env })));
     const tracker = (agentName: AgentName): Dogfood => {
-      // The user's own answers per action in this agent. Past history is Claude Code's, so only it starts with one.
-      const prior = priorFromLog(readRecords(dir, agentName), agentName === "claude_code" ? priorFromQuiz(store.listLabels("quiz"), priorFromDecisions(store.listDecisions())) : undefined);
-      const client = new LocalDecider({
-        engine,
-        store,
-        prior,
-        agent: agentName,
-        rules: (type) => store.listRules({ activeOnly: true }).filter((r) => r.decisionType === type).map((r) => r.text),
-      });
+      const { client } = deciderFor(store, dir, agentName, engine);
       return new Dogfood({ client, user: "local", agent: `agt_${agentName}`, agentName, log: opts.log, permissionLog: { dir, onRecord: opts.onRecord }, permissionsOnly: true });
     };
     const claude = tracker("claude_code");

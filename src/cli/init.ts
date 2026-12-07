@@ -59,6 +59,8 @@ export interface InitDeps {
   loginItem?: LoginItemDeps;
   /** The optional quiz in step 3. Omit to skip it (tests); the CLI passes the real one. */
   quiz?: (store: Store, includedRepos: string[]) => Promise<void>;
+  /** The optional MCP question after connecting. Omit to skip it (tests); the CLI passes the real one. */
+  mcp?: (agents: Partial<Record<"claude_code" | "cursor" | "codex", boolean>>) => Promise<void>;
   /** Overrides the history replay (tests). Default: replay with the local model. */
   replay?: (store: Store) => Promise<ReplayResult | undefined>;
 }
@@ -262,6 +264,10 @@ export async function runInit(deps: InitDeps): Promise<InitResult> {
     // 5. Connect
     const connect = await connectStep(io, env, { claude_code: detection.agents.claudeCode, cursor: detection.agents.cursor, codex: detection.agents.codex }, daemon, deps.pathVar, deps.loginItem, yes);
     io.print();
+    if (deps.mcp && !yes) {
+      await deps.mcp({ claude_code: detection.agents.claudeCode, cursor: detection.agents.cursor, codex: detection.agents.codex });
+      io.print();
+    }
 
     const lead = leadType(readRecords(env.personifyDir), store, DECISION_TYPES);
     const needed = !lead ? "You set every kind of prompt to always ask you (`personify trust` changes that)." : lead.status.ready ? "It is ready to help now." : neededSentence(lead.status, lead.gates);
