@@ -23,6 +23,9 @@ import { clearOffer, modeOf, neverAutoReason, permissionType, readRecords, ready
 import { awaySince, holdWhileAway, noteUser, type Stretch } from "./away.js";
 import { awaySummary, isEmpty, oneLine, renderAway } from "./awayReport.js";
 import { userName } from "../engine/localLlm.js";
+import { askedFor } from "./agentRules.js";
+import { trustLevel } from "./trust.js";
+import { repoFromCwd } from "../engine/repoScope.js";
 import { buildReinjectContext } from "./contextKeeper.js";
 import { loadDogfood, type Dogfood } from "./dogfood.js";
 import {
@@ -186,10 +189,15 @@ export function autoCandidate(event: AgentEvent, payload: unknown, store: Store 
     if (!store || !deps.dogfood || event.kind !== "permission_request" || !event.tool) return null;
     if (event.tool.name === "AskUserQuestion") return null; // "allow" would not answer it
     const type = permissionType(event);
-    if (modeOf(store, type) !== "auto") return null;
+    const repo = repoFromCwd(event.cwd, event.repo).repo;
+    const here = store.listBehaviourModes().find((m) => m.name === `permission:${type}` && m.repo === repo);
+    if (modeOf(store, type) !== "auto" && here?.mode !== "auto") return null;
+    if (trustLevel(store, type, repo) === "always_me") return null;
     const p = payload as Record<string, unknown> | null;
     const raw = p && typeof p.tool_input === "object" && p.tool_input !== null ? (p.tool_input as Record<string, unknown>) : undefined;
     const redLines = store.getSettings(LOCAL_USER)?.redLines ?? [];
+    // Your own agent settings say to ask about this one.
+    if (askedFor(store, event.tool.name, raw ?? event.tool.input, repo)) return null;
     return neverAutoReason(event, type, redLines, raw) === null ? type : null;
   } catch {
     return null;
@@ -311,7 +319,10 @@ export function onPermissionRecord(rec: PermissionRecord, dir: string | null, st
     const desktop = store.getSettings(LOCAL_USER)?.escalation.desktop !== false;
     const label = TYPE_LABEL[rec.type] ?? rec.type;
     if (rec.auto && rec.outcome !== "accepted") {
-      if (modeOf(store, rec.type) === "auto") {
+      const name = `permission:${rec.type}`;
+      const repos = store.listBehaviourModes().filter((m) => m.name === name && m.mode === "auto");
+      for (const m of repos) store.setBehaviourMode(name, m.repo, "shadow");
+      if (modeOf(store, rec.type) === "auto" || repos.length) {
         setMode(store, rec.type, "shadow");
         clearOffer(dir, rec.type);
         log?.(`auto paused type=${rec.type}`);
@@ -321,6 +332,7 @@ export function onPermissionRecord(rec: PermissionRecord, dir: string | null, st
     }
     if (rec.live) return;
     for (const s of takeNewOffers(dir, store, readRecords(dir))) {
+      if (trustLevel(store, s.type) === "always_me") continue;
       log?.(`auto offer type=${s.type}`);
       if (desktop) void notifier.desktop("personify can answer for you", readyLine(s).replace(/`/g, "")).catch(() => undefined);
     }

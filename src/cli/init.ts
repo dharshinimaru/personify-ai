@@ -19,6 +19,10 @@ import { redLinesStep, withCredentialLine } from "./redlines.js";
 import { pushbackPatterns, renderPushback, reviewRules } from "./review.js";
 import { persistLearned, renderScan, scan } from "./scan.js";
 import type { LoginItemDeps } from "./loginItem.js";
+import { proposeTrust, readAgentPermissions } from "./agentSettings.js";
+import { trustStep } from "./trustCmd.js";
+import { loadHistory } from "./history.js";
+import { saveNeverRules } from "../daemon/agentRules.js";
 import { renderReplay, replayHistory, type ReplayResult } from "./replay.js";
 import { OllamaScoringEngine, type ScoringEngine } from "../daemon/localScoring.js";
 
@@ -162,6 +166,13 @@ export async function runInit(deps: InitDeps): Promise<InitResult> {
     const redLines = await redLinesStep(io);
     store.saveSettings(buildSettings(store.getSettings(USER_ID), redLines, consent.includedRepos));
     ensureShadowMode(store);
+    io.print();
+
+    // 5a. One dial per category, pre-filled from your agent settings and how you run your sessions
+    const perms = readAgentPermissions(env, consent.includedRepos, audit);
+    saveNeverRules(store, perms.never);
+    const history = await loadHistory(env, consent.includedRepos).catch(() => []);
+    await trustStep(io, store, proposeTrust(perms, history));
     io.print();
 
     // 5b. Replay history through the local decider (calibration and promotion numbers from day one)

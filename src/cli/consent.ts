@@ -19,6 +19,8 @@ export function consentText(env: CliEnv): string[] {
     `    - Claude Code transcripts in ${p(env.claudeProjectsDir)}, to find the moments`,
     "      you answered, corrected, or approved your agent.",
     "    - Each repo's .intentignore (and the global one) to skip anything you exclude.",
+    "    - Only the permission lists in your Claude Code, Cursor and Codex settings, to start from",
+    "      what you already let your agents do and what you want to be asked about.",
     "",
     "  KEEPS",
     "    - Short, redacted Decision records and Rules (e.g. \"no new dependencies without asking\").",

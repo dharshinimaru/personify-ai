@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { openStore } from "../daemon/store.js";
 import type { Decision } from "../shared/schema.js";
 import type { CliEnv } from "./env.js";
+import { trustLevel } from "../daemon/trust.js";
 import { allStatuses, isUserDecision, modeOf, readRecords, readyLine, type PermissionRecord } from "../daemon/autoAnswer.js";
 
 const LIMIT = 10;
@@ -64,7 +65,7 @@ export function inboxLines(env: CliEnv): string[] {
     const autoAnswered = records.filter((r) => r.auto);
     const undone = autoAnswered.filter((r) => r.outcome !== "accepted").length;
     lines.push("", `  Permission prompts answered for you: ${autoAnswered.length}${autoAnswered.length ? ` (${undone} stopped or corrected by you)` : ""}`);
-    const ready = allStatuses(records).filter((s) => s.ready && modeOf(store, s.type) !== "auto");
+    const ready = allStatuses(records).filter((s) => s.ready && modeOf(store, s.type) !== "auto" && trustLevel(store, s.type) !== "always_me");
     if (ready.length) lines.push("", ...section("Ready to answer for you", ready.map(readyLine), ready.length));
     lines.push("", ...section("Drift caught", drift.slice(0, LIMIT).map((e) => `${when(e.timestamp)}  ${e.action}: ${short(e.summary)}${e.userVerdict ? ` [${e.userVerdict.replace("_", " ")}]` : ""}`), drift.length));
   } finally {

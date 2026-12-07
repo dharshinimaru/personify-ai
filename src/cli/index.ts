@@ -23,6 +23,7 @@ import { replayCommand } from "./replayCmd.js";
 import { readlinePrompter } from "./io.js";
 import { confirmRule, listRulesLines } from "./rulesCmd.js";
 import { statusLines } from "./status.js";
+import { trustCommand } from "./trustCmd.js";
 import { awayCommand, reportCommand } from "./away.js";
 import { clearInbox } from "./inbox.js";
 import { saveUserName, userName } from "../engine/localLlm.js";
@@ -36,6 +37,7 @@ const COMMANDS: Record<string, string> = {
   away: "`away on|off`: while you're away, deny and queue what needs you so the agent keeps going (default off)",
   forget: "delete one rule (`forget <id>`), one repo's decisions and rules (`forget --repo <name>`), or `forget --all [--yes]` to wipe everything",
   auto: "what personify could decide for you; `auto on <type>` / `auto off <type>`",
+  trust: "the dial per category (auto / ask / always me): `trust <category> auto|ask|me [--repo <name>]`",
   replay: "score your newest past permission prompts with the local model (rules from the older 70% only)",
   redlines: "view and change red lines (things personify never decides for you), without re-running init",
   audit: "count the signals in your history (corrections, done claims, questions, ...); read-only",
@@ -125,6 +127,11 @@ export async function main(argv: string[]): Promise<number> {
       return 0;
     case "away": {
       const r = awayCommand(rest, env);
+      print(r.lines);
+      return r.code;
+    }
+    case "trust": {
+      const r = trustCommand(rest, env);
       print(r.lines);
       return r.code;
     }

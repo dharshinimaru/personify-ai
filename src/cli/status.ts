@@ -11,6 +11,7 @@ import { DECISION_TYPES, USER_ID } from "./init.js";
 import type { CliEnv } from "./env.js";
 import { realDaemon, type DaemonControl } from "./daemonControl.js";
 import { AGENT_LABEL, hooksInstalled } from "./hooksState.js";
+import { trustLevel } from "../daemon/trust.js";
 import { behaviourStateLines } from "./behaviourLines.js";
 import { resolveLocalLlmConfig } from "../engine/localLlm.js";
 import { startsAtLogin } from "./loginItem.js";
@@ -69,7 +70,7 @@ export async function statusLines(env: CliEnv, daemon: DaemonControl = realDaemo
       }
     }
 
-    const ready = allStatuses(records).filter((s) => s.ready && autonomy.get(s.type)?.mode !== "auto");
+    const ready = allStatuses(records).filter((s) => s.ready && autonomy.get(s.type)?.mode !== "auto" && trustLevel(store, s.type) !== "always_me");
     if (ready.length) {
       lines.push("", "  Ready to answer for you (nothing changes until you turn it on)");
       for (const s of ready) lines.push(`    ${readyLine(s)}`);

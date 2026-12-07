@@ -15,7 +15,8 @@ import { openStore, type Store } from "../daemon/store.js";
 import { behaviourStateLines, missingWords } from "./behaviourLines.js";
 import { BEHAVIOUR_KEYS, keyLabel, parseBehaviourKey } from "../engine/behaviour/keys.js";
 import { behaviourRepos, behaviourStatus, turnOffBehaviour } from "../engine/behaviour/ledger.js";
-import { allStatuses, autoName, clearOffer, modeOf, NEVER_AUTO, promotionStatus, PROMOTION, readRecords, setMode, TYPE_LABEL } from "../daemon/autoAnswer.js";
+import { allStatuses, autoName, clearOffer, inRepo, modeOf, NEVER_AUTO, promotionStatus, PROMOTION, readRecords, setMode, TYPE_LABEL } from "../daemon/autoAnswer.js";
+import { gatesFor, trustLevel } from "../daemon/trust.js";
 import type { DecisionType } from "../shared/schema.js";
 import { DECISION_TYPES } from "./init.js";
 import type { CliEnv } from "./env.js";
@@ -33,7 +34,8 @@ export function autoStatusLines(env: CliEnv): string[] {
     const byType = new Map(allStatuses(records).map((s) => [s.type, s]));
     lines.push("  Permission prompts personify could answer for you. It only answers a type you turn on.", "");
     for (const type of DECISION_TYPES) {
-      const s = byType.get(type) ?? promotionStatus(records, type);
+      const level = trustLevel(store, type);
+      const s = level === "auto" ? promotionStatus(records, type, gatesFor(level)) : (byType.get(type) ?? promotionStatus(records, type));
       const mode = modeOf(store, type);
       const head = `  ${label(type).padEnd(29)} ${mode === "auto" ? "ON " : "off"}`;
       if (NEVER_AUTO.has(type)) {
@@ -42,7 +44,14 @@ export function autoStatusLines(env: CliEnv): string[] {
       }
       const acc = s.precision === null ? "" : `, right ${s.rightWhenActing} of ${s.wouldAct} times it would have answered`;
       const state = mode === "auto" ? "" : s.ready ? "  READY: `personify auto on " + autoName(type) + "`" : `  not ready: ${s.missing.join(", ")}`;
-      lines.push(`${head}  ${s.labelled} answered prompts${acc}${state}`);
+      lines.push(`${head}  ${s.labelled} answered prompts${acc}${level === "always_me" && mode !== "auto" ? "  you set it to always ask you" : state}`);
+      for (const repo of [...new Set(records.flatMap((r) => (r.repo ? [r.repo] : [])))].sort()) {
+        const there = store.listBehaviourModes().find((m) => m.name === `permission:${type}` && m.repo === repo)?.mode;
+        if (there === "auto") lines.push(`      ON in ${repo}`);
+        else if (mode !== "auto" && trustLevel(store, type, repo) !== "always_me" && promotionStatus(inRepo(records, repo), type, gatesFor(trustLevel(store, type, repo))).ready) {
+          lines.push(`      READY in ${repo}: \`personify auto on ${autoName(type)} --repo ${repo}\``);
+        }
+      }
     }
     lines.push(
       "",
@@ -71,7 +80,7 @@ export function autoCommand(args: string[], env: CliEnv): { lines: string[]; cod
   if (!sub || sub === "status") return { lines: autoStatusLines(env), code: 0 };
   const usage = { lines: [`usage: personify auto [on <type> [--repo <name>]|off <type>|off --all]`, `  types: ${[...DECISION_TYPES.map(autoName), ...BEHAVIOUR_KEYS].join(", ")}`], code: 1 };
   const behaviour = target && parseBehaviourKey(target) ? target : undefined;
-  if ((sub !== "on" && sub !== "off") || (at >= 0 && (!repo || !behaviour))) return usage;
+  if ((sub !== "on" && sub !== "off") || (at >= 0 && (!repo || target === "--all"))) return usage;
   if (!existsSync(env.dbPath)) return { lines: ["Nothing here yet. Run `personify init`."], code: 1 };
 
   const store = openStore(env.dbPath);
@@ -81,26 +90,37 @@ export function autoCommand(args: string[], env: CliEnv): { lines: string[]; cod
     if (sub === "off") {
       const types = target === "--all" ? DECISION_TYPES : type ? [type] : null;
       if (!types) return usage;
+      if (repo) {
+        store.setBehaviourMode(`permission:${type}`, repo, "shadow");
+        return { lines: [`Off: ${label(type!)} in ${repo}. personify will ask you again.`], code: 0 };
+      }
+      const perRepo = store.listBehaviourModes().filter((m) => m.mode === "auto" && types.some((t) => m.name === `permission:${t}`));
+      for (const m of perRepo) store.setBehaviourMode(m.name, m.repo, "shadow");
       const changed = types.filter((t) => modeOf(store, t) === "auto");
       for (const t of changed) {
         setMode(store, t, "shadow");
         clearOffer(env.personifyDir, t);
       }
       const also = target === "--all" ? BEHAVIOUR_KEYS.filter((k) => turnOffBehaviour(store, k) > 0).map(keyLabel) : [];
-      const off = [...changed.map(label), ...also];
+      const off = [...changed.map(label), ...perRepo.map((m) => `${label(m.name.slice("permission:".length))} in ${m.repo}`), ...also];
       return { lines: [off.length ? `Off: ${off.join(", ")}. personify will ask you again.` : "Nothing was on."], code: 0 };
     }
 
     if (!type) return usage;
     if (NEVER_AUTO.has(type)) return { lines: [`${label(type)} always ask you. This can't be turned on.`], code: 1 };
-    if (modeOf(store, type) === "auto") return { lines: [`${label(type)} are already on.`], code: 0 };
-    const s = promotionStatus(readRecords(env.personifyDir), type);
-    if (!s.ready) return { lines: [`Not ready to answer ${label(type)} yet: ${s.missing.join(", ")}.`, "Run `personify auto` to see progress."], code: 1 };
-    setMode(store, type, "auto", s.labelled);
+    const on = (): boolean => (repo ? store.listBehaviourModes().some((m) => m.name === `permission:${type}` && m.repo === repo && m.mode === "auto") : modeOf(store, type) === "auto");
+    const where = repo ? ` in ${repo}` : "";
+    if (on()) return { lines: [`${label(type)}${where} are already on.`], code: 0 };
+    const level = trustLevel(store, type, repo);
+    if (level === "always_me") return { lines: [`You set ${label(type)}${where} to always ask you. Change it with \`personify trust\` first.`], code: 1 };
+    const s = promotionStatus(inRepo(readRecords(env.personifyDir), repo), type, gatesFor(level));
+    if (!s.ready) return { lines: [`Not ready to answer ${label(type)}${where} yet: ${s.missing.join(", ")}.`, "Run `personify auto` to see progress."], code: 1 };
+    if (repo) store.setBehaviourMode(`permission:${type}`, repo, "auto");
+    else setMode(store, type, "auto", s.labelled);
     const lines = [
-      `On: personify will answer ${label(type)} for you when it is confident (right ${s.rightWhenActing} of ${s.wouldAct} times so far).`,
+      `On: personify will answer ${label(type)}${where} for you when it is confident (right ${s.rightWhenActing} of ${s.wouldAct} times so far).`,
       "Your red lines, credential access and destructive actions still ask you. Stop or correct an answer and it turns itself off.",
-      `Turn off any time: personify auto off ${target}`,
+      `Turn off any time: personify auto off ${target}${repo ? ` --repo ${repo}` : ""}`,
     ];
     return { lines, code: 0 };
   } finally {

@@ -152,6 +152,13 @@ export async function forgetRepo(env: CliEnv, io: Prompter, repo: string, opts: 
         if (tables.has(t)) db.prepare(`DELETE FROM ${t} WHERE repo = ?`).run(repo);
       }
       db.prepare("DELETE FROM decisions WHERE repo = ?").run(repo);
+      if (tables.has("kv")) {
+        const row = db.prepare("SELECT value FROM kv WHERE key = 'agent_never'").get() as { value: string } | undefined;
+        if (row) {
+          const kept = (JSON.parse(row.value) as { repo?: string }[]).filter((r) => r.repo !== repo);
+          db.prepare("UPDATE kv SET value = ? WHERE key = 'agent_never'").run(JSON.stringify(kept));
+        }
+      }
       const del = db.prepare("DELETE FROM rules WHERE id = ?");
       for (const r of ruleRows) del.run(r.id);
     })();

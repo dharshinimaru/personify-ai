@@ -37,6 +37,7 @@ import { priorFromDecisions, priorFromLog } from "./actionPrior.js";
 import { OllamaScoringEngine, type ScoringEngine } from "./localScoring.js";
 import { createLocalLlm, resolveLocalLlmConfig } from "../engine/localLlm.js";
 import type { Store } from "./store.js";
+import { repoFromCwd } from "../engine/repoScope.js";
 import { appendRecord, permissionType, readRecords, type PermissionOutcome, type PermissionRecord } from "./autoAnswer.js";
 
 /** Redacted description of a permission request ("Bash: git add"); the event's input is already sanitized. */
@@ -114,6 +115,10 @@ type Body = Omit<ReportOutcomeRequest, "decision_id" | "signal">;
 /** Live decides block the permission prompt, so they get a short deadline. */
 export const LIVE_TIMEOUT_MS = 1500;
 
+const repoOf = (event: AgentEvent): { repo?: string } => {
+  const repo = repoFromCwd(event.cwd, event.repo).repo;
+  return repo ? { repo } : {};
+};
 const modeOf = (v: unknown): string | undefined => (typeof v === "string" && v ? v.slice(0, 24) : undefined);
 
 const rec = (v: unknown): Record<string, unknown> =>
@@ -196,7 +201,7 @@ export class Dogfood {
       case "permission_request": {
         if (!event.tool || event.tool.name === "AskUserQuestion") return; // asks are keyed on pre_tool
         const f = permissionDecision(event, mode, this.facts(s));
-        if (f) this.open(s, "permission", f, { tool: event.tool.name, type: permissionType(event), mode: modeOf(mode), what: whatOf(event) });
+        if (f) this.open(s, "permission", f, { tool: event.tool.name, type: permissionType(event), mode: modeOf(mode), what: whatOf(event), ...repoOf(event) });
         return;
       }
       case "pre_tool": {
@@ -379,7 +384,7 @@ export class Dogfood {
       const s = this.session(event.sessionId);
       const f = permissionDecision(event, rec(payload).permission_mode, this.facts(s));
       if (!f) return false;
-      const pend = this.open(s, "permission", f, { tool: event.tool.name, type: permissionType(event), mode: modeOf(rec(payload).permission_mode), what: whatOf(event) }, { timeoutMs });
+      const pend = this.open(s, "permission", f, { tool: event.tool.name, type: permissionType(event), mode: modeOf(rec(payload).permission_mode), what: whatOf(event), ...repoOf(event) }, { timeoutMs });
       if (!pend) return false;
       const r = await pend.resp;
       const act = !!r && r.action === "act" && r.shadow === false;

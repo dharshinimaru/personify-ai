@@ -72,7 +72,12 @@ export interface PermissionRecord {
   source?: "replay";
   /** Claude Code's permission_mode when the prompt fired ("default", "plan", "auto", ...). Absent on records from before this was logged. */
   mode?: string;
+  /** Repo name, so trust can be earned per repo. Absent on older and replayed records. */
+  repo?: string;
 }
+
+/** Records of one repo only (for per-repo readiness). */
+export const inRepo = (records: PermissionRecord[], repo?: string): PermissionRecord[] => (repo ? records.filter((r) => r.repo === repo) : records);
 
 /**
  * Modes where Claude Code answers permissions itself (a classifier, or no checks), so a tool that
