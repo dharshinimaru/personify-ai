@@ -54,7 +54,7 @@ function behaviourLines(b: BehaviourReplayResult | undefined): string[] {
   if (!b) return ["  Past turns: no history to read (no repos included at init)."];
   const lines = [`  Past turns (newest 30%: ${b.turns} turns), done check / work you'd reject / questions:`, ...renderMetrics(b.metrics)];
   for (const [prefix, words] of [["done", "done check"], ["objection", "work you'd reject"], ["question", "questions"]] as const) {
-    if (!b.metrics.some((m) => m.name.startsWith(prefix))) lines.push(`    ${words}: no labelled case in these turns (acts 0, abstains 0).`);
+    if (!b.metrics.some((m) => m.name.startsWith(prefix))) lines.push(`    ${words}: no checked case in these turns (acts 0, abstains 0).`);
   }
   if (b.failed) lines.push(`    ${b.failed} model call(s) failed and were skipped.`);
   return lines;

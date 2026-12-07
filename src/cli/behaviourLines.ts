@@ -6,7 +6,7 @@ import type { Store } from "../daemon/store.js";
 const num = (x: number | null): string => (x === null ? "n/a" : x.toFixed(3));
 
 /** The permission gates talk about prompts; these are cases of any kind. */
-export const missingWords = (s: BehaviourStatus): string => s.missing.join(", ").replace(/answered prompts/g, "labelled cases").replace(/live prompts/g, "live cases");
+export const missingWords = (s: BehaviourStatus): string => s.missing.join(", ").replace(/answered prompts/g, "checked cases").replace(/live prompts/g, "live cases");
 
 export function behaviourStateLines(store: Store): string[] {
   const lines: string[] = [];
@@ -17,7 +17,7 @@ export function behaviourStateLines(store: Store): string[] {
     const on = store.listBehaviourModes().filter((m) => m.name === name && m.mode === "auto");
     const mode = on.length === 0 ? "off" : on.some((m) => m.repo === "") ? "ON" : `ON in ${on.map((m) => m.repo).join(", ")}`;
     const precision = s.precision === null ? "n/a" : `${Math.round(s.precision * 100)}% (${s.rightWhenActing} of ${s.wouldAct})`;
-    lines.push(`    ${keyLabel(name).padEnd(32)} ${mode.padEnd(4)} ${records.length} guessed, ${records.filter(isLabelled).length} labelled, precision ${precision}, Brier ${num(s.brier)}, ECE ${num(s.ece)}`);
+    lines.push(`    ${keyLabel(name).padEnd(32)} ${mode.padEnd(4)} ${records.length} guessed, ${records.filter(isLabelled).length} checked, right ${precision}, Brier ${num(s.brier)}, ECE ${num(s.ece)}`);
     if (behaviourMode(store, name) === "auto") continue;
     if (s.ready) lines.push(`      READY: \`personify auto on ${name}\``);
     else {

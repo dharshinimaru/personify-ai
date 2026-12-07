@@ -21,11 +21,11 @@ export function listRulesLines(env: CliEnv): string[] {
   const lines = ["  ID        STRENGTH       SCOPE                  ACTIVE  CONFIRMED  RULE"];
   for (const r of orderRules(rules)) {
     lines.push(
-      `  ${r.id.slice(0, 8)}  ${r.strength.replace(/_/g, "-").padEnd(13)}  ${ruleScopeLabel(r).slice(0, 21).padEnd(21)}  ${(r.active ? "yes" : "no").padEnd(6)}  ${(r.confirmedByUser ? "yes" : "no").padEnd(9)}  ${r.text}${ruleGrantsPermission(r) ? "  [GRANTS PERMISSION: never injected]" : ""}`,
+      `  ${r.id.slice(0, 8)}  ${r.strength.replace(/_/g, "-").padEnd(13)}  ${ruleScopeLabel(r).slice(0, 21).padEnd(21)}  ${(r.active ? "yes" : "no").padEnd(6)}  ${(r.confirmedByUser ? "yes" : "no").padEnd(9)}  ${r.text}${ruleGrantsPermission(r) ? "  [GRANTS PERMISSION: never shown to agents]" : ""}`,
     );
   }
   if (flagged.length > 0) {
-    lines.push("", `  ${flagged.length} rule${flagged.length === 1 ? "" : "s"} grant${flagged.length === 1 ? "s" : ""} permission (tell the agent to proceed, accept or execute). They are never injected, even if confirmed.`);
+    lines.push("", `  ${flagged.length} rule${flagged.length === 1 ? "" : "s"} grant${flagged.length === 1 ? "s" : ""} permission (tell the agent to proceed, accept or execute). They are never shown to agents, even if confirmed.`);
   }
   return lines;
 }

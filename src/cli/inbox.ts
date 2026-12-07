@@ -61,13 +61,13 @@ export function inboxLines(env: CliEnv): string[] {
     if (asked.length) lines.push(...section("Questions the agent asked you", asked.slice(0, LIMIT).map((r) => `${when(r.createdAt)}  ${short(r.question, 100)}`), asked.length), "");
     lines.push(...section("Waiting for you", waiting.slice(0, LIMIT).map((d) => `${when(d.timestamp)}  ${d.type.replace(/_/g, " ")}: ${short(d.proposed)}`), waiting.length));
     lines.push("", ...section("Answered for you", auto.slice(0, LIMIT).map(fmt), auto.length));
-    lines.push("", ...section("Would have answered (shadow mode, nothing was done)", shadow.slice(0, LIMIT), shadow.length));
+    lines.push("", ...section("What it would have answered (it only watched)", shadow.slice(0, LIMIT), shadow.length));
     const autoAnswered = records.filter((r) => r.auto);
     const undone = autoAnswered.filter((r) => r.outcome !== "accepted").length;
     lines.push("", `  Permission prompts answered for you: ${autoAnswered.length}${autoAnswered.length ? ` (${undone} stopped or corrected by you)` : ""}`);
     const ready = allStatuses(records).filter((s) => s.ready && modeOf(store, s.type) !== "auto" && trustLevel(store, s.type) !== "always_me");
     if (ready.length) lines.push("", ...section("Ready to answer for you", ready.map(readyLine), ready.length));
-    lines.push("", ...section("Drift caught", drift.slice(0, LIMIT).map((e) => `${when(e.timestamp)}  ${e.action}: ${short(e.summary)}${e.userVerdict ? ` [${e.userVerdict.replace("_", " ")}]` : ""}`), drift.length));
+    lines.push("", ...section("Went off course", drift.slice(0, LIMIT).map((e) => `${when(e.timestamp)}  ${e.action}: ${short(e.summary)}${e.userVerdict ? ` [${e.userVerdict.replace("_", " ")}]` : ""}`), drift.length));
   } finally {
     store.close();
   }

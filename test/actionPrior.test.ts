@@ -316,8 +316,8 @@ describe("replay with the prior", () => {
     expect(r.summary.rightWhenActing).toBe(11);
     expect(r.summary.wrongActs).toEqual([expect.objectContaining({ what: "Bash: ls d30" })]);
     const text = renderReplay(r).join("\n");
-    expect(text).toContain("would act 12 of 12");
-    expect(text).toContain("wrong acts: 1");
+    expect(text).toContain("would answer 12 of 12");
+    expect(text).toContain("wrong answers: 1");
     expect(text).toContain("Bash: ls d30");
     store.close();
   });

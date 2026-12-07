@@ -230,7 +230,7 @@ export function renderReplay(r: ReplayResult): string[] {
   for (const s of r.types) {
     const label = TYPE_LABEL[s.type] ?? s.type;
     const note = blockedOnlyByLive(s) ? "; blocked only by the live minimum" : s.ready ? "" : "; not enough yet";
-    lines.push(`    ${label.padEnd(30)} would act ${String(s.wouldAct).padStart(3)} of ${String(s.labelled).padStart(3)}, right ${s.rightWhenActing} of ${s.wouldAct} when it would act${note}`);
+    lines.push(`    ${label.padEnd(30)} would answer ${String(s.wouldAct).padStart(3)} of ${String(s.labelled).padStart(3)}, right ${s.rightWhenActing} of those ${s.wouldAct}${note}`);
   }
   lines.push(...renderSummary(r.summary));
   if (r.replayed > 0) lines.push(`  Nothing is switched on. Each type still needs ${PROMOTION.minLive} live prompts before it can be offered.`);
@@ -248,8 +248,8 @@ export function renderSignals(s: SignalBreakdown): string {
 export function renderSummary(s: ReplaySummary): string[] {
   if (s.labelled === 0) return [];
   const pct = (a: number, b: number): string => (b === 0 ? "n/a" : `${Math.round((a / b) * 100)}%`);
-  const lines = [`    overall: would act ${s.wouldAct} of ${s.labelled} (${pct(s.wouldAct, s.labelled)}), right ${s.rightWhenActing} of ${s.wouldAct} when it would act (precision ${pct(s.rightWhenActing, s.wouldAct)})`];
-  lines.push(s.wrongActs.length === 0 ? "    wrong acts: none" : `    wrong acts: ${s.wrongActs.length}`);
+  const lines = [`    overall: would answer ${s.wouldAct} of ${s.labelled} (${pct(s.wouldAct, s.labelled)}), right ${s.rightWhenActing} of those ${s.wouldAct} (precision ${pct(s.rightWhenActing, s.wouldAct)})`];
+  lines.push(s.wrongActs.length === 0 ? "    wrong answers: none" : `    wrong answers: ${s.wrongActs.length}`);
   for (const w of s.wrongActs.slice(0, 10)) lines.push(`      ${w.what || "(unknown)"}  (confidence ${Math.round(w.p * 100)}%, you said no)`);
   return lines;
 }

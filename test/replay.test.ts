@@ -235,7 +235,7 @@ describe("personify replay", () => {
     expect(r.code).toBe(0);
     const out = r.lines.join("\n");
     expect(out).toMatch(/Replayed 12 of your newest/);
-    expect(out).toMatch(/would act/);
+    expect(out).toMatch(/would answer/);
     expect(out).toMatch(/not enough yet/);
     expect((await replayCommand(["--limit", "x"], env)).code).toBe(1);
   });

@@ -30,7 +30,7 @@ describe("status", () => {
     expect(existsSync(t.env.dbPath)).toBe(false);
   });
 
-  it("shows rules, shadow mode for every type, red lines, and no accuracy claims", async () => {
+  it("leads with progress in plain words, then the details, with no accuracy claims", async () => {
     t = tempHome();
     const store = openStore(t.env.dbPath);
     ensureShadowMode(store);
@@ -38,11 +38,16 @@ describe("status", () => {
     store.upsertRule({ id: "r1", text: "x", decisionType: "scope", scope: { kind: "global" }, timesSeen: 3, strength: "strong", lastSeen: "2026-01-01T00:00:00Z", sourceDecisionIds: [], confirmedByUser: true, active: true });
     store.upsertDecision(dec("d1", { source: "history" }));
     store.close();
-    const out = (await statusLines(t.env, up)).join("\n");
+    const lines = await statusLines(t.env, up);
+    const out = lines.join("\n");
+    expect(lines[2]).toMatch(/^  Permission prompts {3}WATCHING {3}░{10}  0 of 50 answered prompts$/);
+    for (const title of ["Done check", "Questions", "Catching work"]) expect(out).toMatch(new RegExp(`${title} +WATCHING +░{10}`));
+    expect(out.indexOf("Catching work")).toBeLessThan(out.indexOf("\nDetails"));
     expect(out).toContain("running on 127.0.0.1");
     expect(out).toContain("1 rule: 1 strong");
-    expect(out.match(/SHADOW/g)).toHaveLength(6);
+    expect(out.match(/WATCHING +0 decisions|WATCHING +1 decisions/g)).toHaveLength(6);
     expect(out).toContain("credential access (always on), force push");
+    expect(out).not.toMatch(/shadow|escalat|drift|inject|promot|labell|would[- ]act|decision type/i);
     expect(out).not.toMatch(/accura|\d+%/i);
   });
 
@@ -55,29 +60,38 @@ describe("status", () => {
   });
 });
 
-describe("status promotion progress", () => {
-  it("shows live prompts, labelled records and precision for each shadow type", async () => {
-    t = tempHome();
+describe("status progress", () => {
+  const rec = (i: number, over: object = {}) => ({ ts: new Date(Date.now() - (100 - i) * 60_000).toISOString(), type: "ask_or_proceed", tool: "Bash", p: 0.97, threshold: 0.9, outcome: "accepted", live: false, mode: "default", ...over });
+  const write = (rows: object[]) => writeFileSync(join(t.env.personifyDir, "permission-log.jsonl"), rows.map((r) => JSON.stringify(r)).join("\n") + "\n");
+  const setUp = (mode?: "auto") => {
     const store = openStore(t.env.dbPath);
     ensureShadowMode(store);
+    if (mode) store.upsertAutonomy({ decisionType: "ask_or_proceed", mode, sampleSize: 60 });
     store.close();
-    const rec = (i: number, over: object = {}) => ({ ts: `2026-03-01T10:${String(i).padStart(2, "0")}:00Z`, type: "scope", tool: "Bash", p: 0.95, threshold: 0.9, outcome: i === 0 ? "rejected" : "accepted", live: false, mode: "default", ...over });
-    const rows = [...Array.from({ length: 4 }, (_, i) => rec(i)), rec(10, { source: "replay" }), rec(11, { p: 0.2 })];
-    writeFileSync(join(t.env.personifyDir, "permission-log.jsonl"), rows.map((r) => JSON.stringify(r)).join("\n") + "\n");
-    const out = (await statusLines(t.env, down)).join("\n");
-    expect(out).toContain("5 of 10 live prompts answered, 6 of 50 labelled records, precision 80% (4 of 5 when it would act)");
-    expect(out).toContain("0 of 10 live prompts answered, 0 of 50 labelled records, precision none yet");
-    expect(out).toContain("never promoted: always asks you");
+  };
+  const status = async () => (await statusLines(t.env, down)).join("\n");
+
+  it("counts live prompts once your history covers the rest", async () => {
+    t = tempHome();
+    setUp();
+    write([...Array.from({ length: 50 }, (_, i) => rec(i, { source: "replay" })), ...Array.from({ length: 7 }, (_, i) => rec(50 + i))]);
+    const out = await status();
+    expect(out).toMatch(/Permission prompts {3}WATCHING {3}███████░░░  7 of 10 live prompts · 100% right so far/);
+    expect(out).toContain("You'll get a notification when it's ready.");
   });
 
-  it("omits progress for a type already on auto", async () => {
+  it("says READY with the command", async () => {
     t = tempHome();
-    const store = openStore(t.env.dbPath);
-    ensureShadowMode(store);
-    store.upsertAutonomy({ decisionType: "scope", mode: "auto", sampleSize: 0 });
-    store.close();
-    const out = (await statusLines(t.env, down)).join("\n");
-    expect(out.match(/toward promotion/g)).toHaveLength(4);
+    setUp();
+    write([...Array.from({ length: 50 }, (_, i) => rec(i, { source: "replay" })), ...Array.from({ length: 10 }, (_, i) => rec(50 + i))]);
+    expect(await status()).toContain("Permission prompts   READY · run: personify auto on ask_or_proceed");
+  });
+
+  it("when on, says how many it answered this week and how many were undone", async () => {
+    t = tempHome();
+    setUp("auto");
+    write([rec(1, { live: true, auto: true }), rec(2, { live: true, auto: true }), rec(3, { live: true, auto: true, outcome: "rejected" })]);
+    expect(await status()).toContain("Permission prompts   ON · answered 3 for you this week · 1 undone");
   });
 });
 
@@ -97,7 +111,7 @@ describe("inbox: would have answered", () => {
       rec({ ts: "2026-03-01T10:03:00Z", what: "Edit: a.ts", p: 0.3, outcome: "accepted" }),
     ]);
     const out = inboxLines(t.env).join("\n");
-    expect(out).toContain("Would have answered (shadow mode, nothing was done) (4)");
+    expect(out).toContain("What it would have answered (it only watched) (4)");
     expect(out).toContain("Bash: git add → guessed: yes (95%) → you: yes → ✓");
     expect(out).toContain("Bash: rm → guessed: no (80%) → you: no → ✓");
     expect(out).toContain("Bash: sed -i → guessed: yes (95%) → you: no → ✗");
@@ -146,8 +160,8 @@ describe("inbox", () => {
     const out = inboxLines(t.env).join("\n");
     expect(out).toMatch(/Waiting for you \(1\)[\s\S]*delete the migrations folder/);
     expect(out).toMatch(/Answered for you \(1\)[\s\S]*use the stdlib/);
-    expect(out).toMatch(/Would have answered[^\n]*\(0\)\n\s+Nothing yet/);
-    expect(out).toMatch(/Drift caught \(1\)[\s\S]*redirected: started refactoring/);
+    expect(out).toMatch(/would have answered[^\n]*\(0\)\n\s+Nothing yet/);
+    expect(out).toMatch(/Went off course \(1\)[\s\S]*redirected: started refactoring/);
     expect(out).toContain("[real drift]");
     expect(out).not.toContain("hist");
   });

@@ -57,7 +57,7 @@ const pct = (x: number | null | undefined): string => (x === null || x === undef
 const num = (x: number | null): string => (x === null ? "n/a" : x.toFixed(3));
 
 export function renderMetrics(metrics: TypeMetrics[]): string[] {
-  if (metrics.length === 0) return ["    nothing labelled to measure"];
+  if (metrics.length === 0) return ["    nothing checked to measure"];
   const lines = [`    ${"type".padEnd(34)} ${"n".padStart(4)} ${"acts".padStart(5)} ${"prec".padStart(5)} ${"abstain".padStart(7)} ${"caught".padStart(8)} ${"Brier".padStart(6)} ${"ECE".padStart(6)}  top-1`];
   for (const m of metrics) {
     const caught = m.name.startsWith("question") ? "-" : `${m.caught}/${m.objections}`;

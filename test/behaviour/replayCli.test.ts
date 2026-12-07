@@ -104,7 +104,7 @@ describe("turning a behaviour on", () => {
     const env = seeded(5);
     const r = autoCommand(["on", "question:file_placement"], env);
     expect(r.code).toBe(1);
-    expect(r.lines.join()).toMatch(/Not ready.*labelled cases/);
+    expect(r.lines.join()).toMatch(/Not ready.*checked cases/);
   });
 
   it("switches on once READY, everywhere or in one repo, and off again", async () => {
