@@ -20,6 +20,7 @@ import { realLoginItem } from "./loginItem.js";
 import { pauseCommand } from "./pauseCmd.js";
 import { redlinesCommand } from "./redlinesCmd.js";
 import { replayCommand } from "./replayCmd.js";
+import { evalCommand } from "./eval.js";
 import { readlinePrompter } from "./io.js";
 import { confirmRule, listRulesLines } from "./rulesCmd.js";
 import { statusLines } from "./status.js";
@@ -39,6 +40,7 @@ const COMMANDS: Record<string, string> = {
   auto: "what personify could decide for you; `auto on <type>` / `auto off <type>`",
   trust: "the dial per category (auto / ask / always me): `trust <category> auto|ask|me [--repo <name>]`",
   replay: "score your newest past permission prompts with the local model (rules from the older 70% only)",
+  eval: "Personify against an agent with a notes file, on your newest past decisions (local, takes a while)",
   redlines: "view and change red lines (things personify never decides for you), without re-running init",
   audit: "count the signals in your history (corrections, done claims, questions, ...); read-only",
   model: "the local model that learns your rules: `model` checks it, `model set <name>` changes it",
@@ -105,6 +107,11 @@ export async function main(argv: string[]): Promise<number> {
     }
     case "replay": {
       const r = await replayCommand(rest, env);
+      print(r.lines);
+      return r.code;
+    }
+    case "eval": {
+      const r = await evalCommand(rest, env);
       print(r.lines);
       return r.code;
     }

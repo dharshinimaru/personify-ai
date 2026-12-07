@@ -26,7 +26,9 @@ import type {
   UserSettings,
 } from "../shared/schema.js";
 
-export const SCHEMA_VERSION = 4;
+import type { ExtraLabel, LabelSource, WorkRecord } from "../engine/behaviour/workTypes.js";
+
+export const SCHEMA_VERSION = 5;
 
 /**
  * An escalation waiting for the user (Track B writes, Track C's `inbox` reads).
@@ -129,6 +131,16 @@ export interface Store {
   /** Small settings and bookmarks (away mode, last user message time, ...). */
   getKv(key: string): string | undefined;
   setKv(key: string, value: string): void;
+
+  /** Agent turns that changed files, and what the user did about them. */
+  upsertWork(r: WorkRecord): void;
+  getWork(id: string): WorkRecord | undefined;
+  /** Oldest first. */
+  listWork(filter?: { sessionId?: string; repo?: string; since?: string }): WorkRecord[];
+
+  /** Labels from outside live use (setup quiz, PR reviews). Never counted toward readiness. */
+  upsertLabel(l: ExtraLabel): void;
+  listLabels(source?: LabelSource): ExtraLabel[];
 
   close(): void;
 }
@@ -272,6 +284,26 @@ const MIGRATIONS: string[] = [
   CREATE TABLE IF NOT EXISTS kv (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
+  );
+  `,
+  // v5: judging the work itself, and labels from the quiz and PR reviews. Additive only.
+  `
+  CREATE TABLE IF NOT EXISTS work_log (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    repo TEXT,
+    ts TEXT NOT NULL,
+    data TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_work_session ON work_log(session_id, ts);
+  CREATE INDEX IF NOT EXISTS idx_work_ts ON work_log(ts);
+
+  CREATE TABLE IF NOT EXISTS extra_labels (
+    id TEXT PRIMARY KEY,
+    source TEXT NOT NULL,
+    repo TEXT,
+    ts TEXT NOT NULL,
+    data TEXT NOT NULL
   );
   `,
 ];
@@ -611,6 +643,35 @@ export function openStore(dbPath?: string): Store {
         | undefined;
       return parse<UserSettings>(row);
     },
+
+    upsertWork(r) {
+      db.prepare(
+        `INSERT INTO work_log (id, session_id, repo, ts, data) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET session_id=excluded.session_id, repo=excluded.repo, ts=excluded.ts, data=excluded.data`,
+      ).run(r.id, r.sessionId, r.repo ?? null, r.ts, json(r));
+    },
+    getWork: (id) => parse<WorkRecord>(db.prepare(`SELECT data FROM work_log WHERE id = ?`).get(id) as { data: string } | undefined),
+    listWork(f = {}) {
+      const where: string[] = [];
+      const args: string[] = [];
+      if (f.sessionId) where.push("session_id = ?"), args.push(f.sessionId);
+      if (f.repo) where.push("repo = ?"), args.push(f.repo);
+      if (f.since) where.push("ts >= ?"), args.push(f.since);
+      const sql = `SELECT data FROM work_log${where.length ? ` WHERE ${where.join(" AND ")}` : ""} ORDER BY ts ASC, rowid ASC`;
+      return parseAll<WorkRecord>(db.prepare(sql).all(...args) as { data: string }[]);
+    },
+    upsertLabel(l) {
+      db.prepare(
+        `INSERT INTO extra_labels (id, source, repo, ts, data) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET source=excluded.source, repo=excluded.repo, ts=excluded.ts, data=excluded.data`,
+      ).run(l.id, l.source, l.repo ?? null, l.ts, json(l));
+    },
+    listLabels: (source) =>
+      parseAll<ExtraLabel>(
+        (source
+          ? db.prepare(`SELECT data FROM extra_labels WHERE source = ? ORDER BY ts ASC, rowid ASC`).all(source)
+          : db.prepare(`SELECT data FROM extra_labels ORDER BY ts ASC, rowid ASC`).all()) as { data: string }[],
+      ),
 
     close() {
       db.close();

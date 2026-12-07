@@ -27,6 +27,8 @@ export interface Episode {
   /** Tool calls in the turn, AskUserQuestion excluded. */
   actions: ToolUse[];
   asks: AskCall[];
+  /** Ids of tool calls that failed or were refused. */
+  failed?: string[];
   /** Files this turn edited that the user changed afterwards. */
   rewritten?: string[];
   /** The agent's last text in the turn (raw, in memory). */
@@ -148,6 +150,7 @@ export function sessionsFromTranscript(text: string): SessionHistory[] {
         continue;
       }
       for (const r of t.toolResults) {
+        if (r.isError) (cur.failed ??= []).push(r.toolUseId);
         const call = askById.get(r.toolUseId);
         if (call && !r.isError) call.answers = parseAnswers(r.content ?? "");
       }

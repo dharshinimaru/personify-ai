@@ -57,6 +57,8 @@ export interface ReplayResult {
   metrics: TypeMetrics[];
   /** Squared error of each replayed prediction, in order (for comparing engines). */
   errors: number[];
+  /** Each scored prompt: its decision id, the served probability and the real answer. */
+  items?: { id: string; ts: string; p: number; threshold: number; held: boolean; y: boolean }[];
 }
 
 export interface ReplaySummary {
@@ -108,6 +110,8 @@ export interface ReplayOptions {
   prior?: boolean;
   /** Evaluate only: skip the already-replayed guard, write nothing to the permission log or the store. */
   dryRun?: boolean;
+  /** Learn nothing from the scored prompts themselves: train on the older share only (`personify eval`). */
+  frozen?: boolean;
 }
 
 /** Calibration points kept in memory, so a dry run never touches the real store. */
@@ -142,6 +146,7 @@ export async function replayHistory(o: ReplayOptions): Promise<ReplayResult> {
   });
 
   const written: PermissionRecord[] = [];
+  const items: NonNullable<ReplayResult["items"]> = [];
   let failed = 0;
   const reasons: string[] = [];
   let consecutive = 0;
@@ -158,7 +163,9 @@ export async function replayHistory(o: ReplayOptions): Promise<ReplayResult> {
       const res = await decider.decide(req);
       const answer = res.answers.approve as { value: number };
       const accepted = d.chosen === "accept";
-      await decider.reportOutcome({ decision_id: res.decision_id, outcome: accepted ? "accepted" : "rejected", finals: { approve: accepted }, signal: "implicit" });
+      if (!(measured && o.frozen)) {
+        await decider.reportOutcome({ decision_id: res.decision_id, outcome: accepted ? "accepted" : "rejected", finals: { approve: accepted }, signal: "implicit" });
+      }
       const rec: PermissionRecord = {
         ts: new Date(clock).toISOString(),
         type: d.type,
@@ -174,6 +181,7 @@ export async function replayHistory(o: ReplayOptions): Promise<ReplayResult> {
       if (measured) {
         if (!o.dryRun) appendRecord(o.dir, rec);
         written.push(rec);
+        items.push({ id: d.id, ts: d.timestamp, p: rec.p, threshold: rec.threshold, held: !!res.held, y: accepted });
       }
       consecutive = 0;
     } catch (e) {
@@ -199,7 +207,7 @@ export async function replayHistory(o: ReplayOptions): Promise<ReplayResult> {
   const metrics = types.map((t) =>
     metricsFor(`permission:${t.type}`, "permission", written.filter((r) => r.type === t.type).map((r) => ({ p: r.p, threshold: r.threshold, ...(r.held ? { held: true } : {}), y: r.outcome === "accepted" }))),
   );
-  return { status, found: all.length, sourceCount: source.length, replayed: written.length, failed, failureReasons: reasons, rulesUsed: rules.length, types, summary, signals, metrics, errors: written.map((r) => (r.p - (r.outcome === "accepted" ? 1 : 0)) ** 2) };
+  return { status, found: all.length, sourceCount: source.length, replayed: written.length, failed, failureReasons: reasons, rulesUsed: rules.length, types, summary, signals, metrics, errors: written.map((r) => (r.p - (r.outcome === "accepted" ? 1 : 0)) ** 2), items };
 }
 
 /** One line saying why a scoring call failed: timeout, HTTP error, or what the model said instead of JSON. */
