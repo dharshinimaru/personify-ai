@@ -54,12 +54,12 @@ export function stampAgentFiles(store: Store, event: AgentEvent, root: string | 
   store.setKv(snapKey(event.sessionId), paths.length ? JSON.stringify(stamp(root!, paths)) : "");
 }
 
-/** At the next prompt: one record about the turn that just ended. */
-export function recordTurnFeedback(store: Store, event: AgentEvent, prompt: unknown, root: string | undefined): void {
-  if (!consented(store, root)) return;
+/** At the next prompt: one record about the turn that just ended. Returns the files changed since the agent left them. */
+export function recordTurnFeedback(store: Store, event: AgentEvent, prompt: unknown, root: string | undefined): string[] {
+  if (!consented(store, root)) return [];
   const saved = store.getKv(snapKey(event.sessionId));
   const meta = metaFeedback(prompt)?.kind;
-  if (!saved && !meta) return;
+  if (!saved && !meta) return [];
   const before = saved ? (JSON.parse(saved) as Record<string, string>) : {};
   const agentFiles = Object.keys(before);
   const after = agentFiles.length ? stamp(root!, agentFiles) : {};
@@ -74,4 +74,5 @@ export function recordTurnFeedback(store: Store, event: AgentEvent, prompt: unkn
   };
   store.insertTurnFeedback(f);
   store.setKv(snapKey(event.sessionId), "");
+  return f.userChanged;
 }

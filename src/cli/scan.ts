@@ -15,7 +15,7 @@ import { extractDecisionsBySession } from "../ingest/decisions.js";
 import { loadIntentIgnore, shouldIngest, type IntentIgnore } from "../ingest/privacy/ignore.js";
 import type { AuditLog } from "../ingest/privacy/audit.js";
 import { redactText } from "../ingest/privacy/redact.js";
-import { extractRules, finalizeRules } from "../engine/rules.js";
+import { extractRules, finalizeRules, rewriteRules } from "../engine/rules.js";
 import type { LlmClient } from "../engine/llm.js";
 import type { Decision, Rule } from "../shared/schema.js";
 import type { Store } from "../daemon/store.js";
@@ -107,7 +107,7 @@ export async function scan(opts: ScanOptions): Promise<ScanResult> {
     reposScanned: new Set(eligible.map((t) => t.root)).size,
   };
   if (decisions.length === 0) return { decisions, rules: [], stats, rulesSkippedReason: "no_decisions" };
-  if (!opts.llm) return { decisions, rules: [], stats, rulesSkippedReason: "no_llm" };
+  if (!opts.llm) return { decisions, rules: finalizeRules(rewriteRules(decisions)), stats, rulesSkippedReason: "no_llm" };
   const rules = finalizeRules(await extractRules(decisions, auditedLlm(opts.llm, audit), { scannedRepos: includedRepos.map((r) => basename(r)) }));
   return { decisions, rules, stats };
 }

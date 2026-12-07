@@ -32,7 +32,7 @@ function resolveInbox(store: Store, r: BehaviourRecord): void {
 }
 
 /** The user's next message. Returns the behaviours paused because Personify's action was reversed. */
-export function labelOnPrompt(store: Store, sessionId: string, prompt: unknown): string[] {
+export function labelOnPrompt(store: Store, sessionId: string, prompt: unknown, rewritten: string[] = []): string[] {
   const records = open(store, sessionId);
   const paused: string[] = [];
   const done = (id: string, outcome: BehaviourRecord["outcome"], answer?: string): void => {
@@ -40,6 +40,8 @@ export function labelOnPrompt(store: Store, sessionId: string, prompt: unknown):
     if (p) paused.push(p);
   };
   const text = typedText(prompt);
+  // A change to a file the user then rewrote themselves was one they didn't want as written.
+  const wasRewritten = (r: BehaviourRecord): boolean => !!r.what && rewritten.includes(r.what.slice(r.what.indexOf(": ") + 2));
   const raw = typeof prompt === "string" ? prompt : "";
   if (!raw.trim()) {
     for (const r of records) done(r.id, "noise");
@@ -51,6 +53,7 @@ export function labelOnPrompt(store: Store, sessionId: string, prompt: unknown):
     resolveInbox(store, r);
     if (r.auto) done(r.id, isUndo(raw) ? "undone" : "accepted");
     else if (r.behaviour === "done") done(r.id, objected ? "accepted" : "rejected");
+    else if (r.behaviour === "objection" && wasRewritten(r)) done(r.id, "accepted");
     else if (r.behaviour === "objection") shadowActions.push(r);
     else {
       const choice = r.options ? replyChoice(text, r.options) : undefined;

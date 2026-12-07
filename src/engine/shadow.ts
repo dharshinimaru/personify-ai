@@ -101,6 +101,7 @@ export interface ShadowScore {
 export interface ScoreOverride {
   proposed?: string;
   rules?: Rule[];
+  note?: string;
 }
 
 /** Scores the recorded event with the existing detector and writes P(object). Never throws. */
@@ -146,6 +147,7 @@ export async function scoreShadow(
           goal: goal || "unknown goal",
           redirections,
           recentActions: [],
+          ...(over.note ? { note: over.note } : {}),
           baseRate: BASE_RATE,
         },
         { rules: over.rules ?? selectRules(record, rules), similarRejects: [] },

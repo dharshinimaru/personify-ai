@@ -35,7 +35,8 @@ import { behaviourKey } from "./behaviour/keys.js";
 import { behaviourMode, calibrate, saveScore, settle, thresholdFor } from "./behaviour/ledger.js";
 import { labelAskAnswer, labelOnPrompt } from "./behaviour/label.js";
 import { doneReason, doneReasonRules } from "./behaviour/done.js";
-import { changesSomething, describeChange, objectionCategory, objectionReason, objectionRules } from "./behaviour/objection.js";
+import { changedPath, changesSomething, describeChange, objectionCategory, objectionReason, objectionRules, userRewrites } from "./behaviour/objection.js";
+import { rewriteNote } from "../ingest/rewrites.js";
 import { answerReason, neverAnswerReason, pastAnswers, questionCategory, questionFromText, questionsFromTool, scoreQuestion, type AgentQuestion } from "./behaviour/question.js";
 import { recordTurnFeedback, stampAgentFiles } from "./turnFeedback.js";
 
@@ -289,7 +290,11 @@ async function onChange(d: EngineDeps, event: AgentEvent, raw: unknown, info: Re
   const { record, on } = open(d, event, input, "objection", category, { what });
   const mayAct = on && !repeated; // never the same block twice: if the agent insists, the user sees it
   const rules = selectActiveRules(d.store.listRules({ activeOnly: true }).filter((r) => r.decisionType === category), event.repo, 8);
-  const result = shadow(d, event, f, undefined, { over: { proposed: what, rules }, force: mayAct });
+  const path = changedPath(event);
+  const times = path ? userRewrites(d.store, event.repo, path) : 0;
+  const note = times >= 2 ? rewriteNote(path!, times) : undefined;
+  if (note) saveScore(d.store, record.id, { evidence: note });
+  const result = shadow(d, event, f, undefined, { over: { proposed: what, rules, ...(note ? { note } : {}) }, force: mayAct });
   const judged = track(result.then(async (s) => (s ? { p: await scored(d, record, s.pObject, { ruleIds: s.ruleIds }), ruleIds: s.ruleIds } : undefined)));
   if (!mayAct) return ALLOW;
 
@@ -297,7 +302,7 @@ async function onChange(d: EngineDeps, event: AgentEvent, raw: unknown, info: Re
   if (!verdict || verdict.p < record.threshold) return ALLOW;
   const cited = objectionRules(d.store, category, event.repo, info.root, verdict.ruleIds);
   if (cited.length === 0) return ALLOW;
-  const reason = objectionReason(name(d), cited);
+  const reason = objectionReason(name(d), cited, note);
   acted(d, record.id, reason);
   return { action: "deny", reason };
 }
@@ -341,8 +346,8 @@ export async function handle(rawEvent: AgentEvent, raw: unknown): Promise<HookAc
         labelSession(d.store, event.sessionId, input.prompt);
         // Bookkeeping must never cost the goal capture.
         try {
-          labelOnPrompt(d.store, event.sessionId, input.prompt);
-          recordTurnFeedback(d.store, event, input.prompt, info.root);
+          const rewritten = recordTurnFeedback(d.store, event, input.prompt, info.root);
+          labelOnPrompt(d.store, event.sessionId, input.prompt, rewritten);
         } catch {
           /* labels are best-effort */
         }

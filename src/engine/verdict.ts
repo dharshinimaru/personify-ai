@@ -14,7 +14,7 @@ export type ActualOutcome =
   | { kind: "choice"; chosen: string };
 
 /** Placeholders the extractor stores when the user's actual alternative is unknown. */
-const PLACEHOLDERS = new Set(["interrupted", "reject", "no", "new instruction"]);
+const PLACEHOLDERS = new Set(["interrupted", "reject", "no", "new instruction", "rewritten"]);
 
 function insteadOf(chosen: string | undefined): string | undefined {
   const c = chosen?.trim();

@@ -13,7 +13,8 @@ import { objectsToWork } from "../engine/feedback.js";
 import { BASE_RATE } from "../engine/shadow.js";
 import { applyCalibrator, calibratorFrom, thresholdFor } from "../engine/behaviour/ledger.js";
 import { behaviourKey } from "../engine/behaviour/keys.js";
-import { changesSomething, describeChange, objectionCategory } from "../engine/behaviour/objection.js";
+import { changedPath, changesSomething, describeChange, objectionCategory } from "../engine/behaviour/objection.js";
+import { rewriteNote, rewritesOf } from "../ingest/rewrites.js";
 import { neverAnswerReason, questionCategory, questionFromText, questionsFromTool, scoreQuestion, similarLabel, type AgentQuestion, type PastAnswer } from "../engine/behaviour/question.js";
 import { replyChoice } from "../engine/behaviour/label.js";
 import { neverAutoReason, permissionType } from "../daemon/autoAnswer.js";
@@ -60,9 +61,10 @@ export async function replayBehaviours(o: BehaviourReplayOptions): Promise<Behav
 
   const target = episodes.filter((e) => e.start >= cut);
   const doneTargets = new Set(target.filter((e) => isDoneClaim(e) && e.next !== undefined).slice(-o.limit));
-  const objectionTargets = new Set(target.filter((e) => e.next !== undefined && changes(e).length > 0).slice(-o.limit));
+  const objectionTargets = new Set(target.filter((e) => (e.next !== undefined || e.rewritten?.length) && changes(e).length > 0).slice(-o.limit));
 
   const items = new Map<string, Item[]>();
+  const history = o.store.listDecisions();
   const calibrators = new Map<string, Awaited<ReturnType<typeof calibratorFrom>>>();
   const past: PastAnswer[] = [];
   let failed = 0;
@@ -117,9 +119,11 @@ export async function replayBehaviours(o: BehaviourReplayOptions): Promise<Behav
         if (neverAutoReason(ev, permissionType(ev), redLines, ev.tool!.input)) continue;
         const category = objectionCategory(ev.tool!.name, ev.tool!.input);
         const what = describeChange(ev);
+        const path = changedPath(ev);
+        const times = path ? rewritesOf(history, e.repo, path, e.start).length : 0;
         try {
           const s = await new ObjectionDetector(o.llm, { rethrow: true, brief: true }).score(
-            { type: category, context: context(e), options: [], proposed: what, goal: e.goal, redirections: e.redirections, recentActions: [], baseRate: BASE_RATE },
+            { type: category, context: context(e), options: [], proposed: what, goal: e.goal, redirections: e.redirections, recentActions: [], baseRate: BASE_RATE, ...(times >= 2 ? { note: rewriteNote(path!, times) } : {}) },
             { rules: active(e, rules.filter((r) => r.decisionType === category)), similarRejects: [] },
           );
           if (!worst || s.pObject > worst.raw) worst = { raw: s.pObject, category, what };
@@ -127,7 +131,8 @@ export async function replayBehaviours(o: BehaviourReplayOptions): Promise<Behav
           failed++;
         }
       }
-      if (worst) await judge(e, "objection", worst.category, worst.raw, objectsToWork(e.next), { what: worst.what });
+      // Rejected = they said so, or they rewrote what this turn edited.
+      if (worst) await judge(e, "objection", worst.category, worst.raw, objectsToWork(e.next) || !!e.rewritten?.length, { what: worst.what });
     }
 
     if (!want("question")) continue;

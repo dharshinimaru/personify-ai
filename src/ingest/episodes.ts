@@ -27,6 +27,8 @@ export interface Episode {
   /** Tool calls in the turn, AskUserQuestion excluded. */
   actions: ToolUse[];
   asks: AskCall[];
+  /** Files this turn edited that the user changed afterwards. */
+  rewritten?: string[];
   /** The agent's last text in the turn (raw, in memory). */
   finalText: string;
   /** The user's next message and when it arrived; absent for a session's last turn. */
@@ -103,7 +105,14 @@ export function sessionsFromTranscript(text: string): SessionHistory[] {
     let redirections: string[] = [];
     let cur: Episode | undefined;
     const askById = new Map<string, AskCall>();
+    const editedIn = new Map<string, Episode>();
     for (const t of turns) {
+      if (t.userEdited !== undefined) {
+        const ep = editedIn.get(t.userEdited);
+        if (ep) (ep.rewritten ??= []).push(t.userEdited);
+        editedIn.delete(t.userEdited);
+        continue;
+      }
       if (t.role === "user" && t.isHuman) {
         userTimes.push(t.timestamp);
         if (cur) {
@@ -128,7 +137,10 @@ export function sessionsFromTranscript(text: string): SessionHistory[] {
           } else {
             cur.actions.push(u);
             const p = pathOf(u.input);
-            if (p && EDIT_TOOLS.has(u.name)) edited.add(p);
+            if (p && EDIT_TOOLS.has(u.name)) {
+              edited.add(p);
+              editedIn.set(p, cur);
+            }
             // Text before a tool call is narration, not the closing message.
             cur.finalText = "";
           }

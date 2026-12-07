@@ -5,6 +5,7 @@ import { relPath } from "../../ingest/episodes.js";
 import { isReadOnlyBash } from "../activity.js";
 import { selectInjectableRules } from "../doneCheck.js";
 import { scopeContext } from "../repoScope.js";
+import { rewritesOf } from "../../ingest/rewrites.js";
 import type { Store } from "../../daemon/store.js";
 
 const EDITS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
@@ -28,6 +29,19 @@ export function objectionCategory(tool: string, input: Record<string, unknown>):
   return "scope";
 }
 
+/** How often the user has rewritten the agent's edits to this file: from history, plus live turns since. */
+export function userRewrites(store: Store, repo: string | undefined, path: string): number {
+  const past = rewritesOf(store.listDecisions(), repo, path);
+  const since = past.reduce((m, d) => (d.timestamp > m ? d.timestamp : m), "");
+  return past.length + store.listTurnFeedback().filter((f) => f.repo === repo && f.timestamp > since && f.userChanged.includes(path)).length;
+}
+
+export const changedPath = (event: AgentEvent): string | undefined => {
+  const t = event.tool!;
+  const path = str(t.input.file_path) || str(t.input.path) || str(t.input.notebook_path);
+  return path ? relPath(path, event.cwd) : undefined;
+};
+
 /** "Write: src/generated/types.ts" or the redacted command. Location matters to rules, content never appears. */
 export function describeChange(event: AgentEvent): string {
   const t = event.tool!;
@@ -44,7 +58,7 @@ export function objectionRules(store: Store, category: DecisionType, repo: strin
   return usable.filter((r) => ruleIds.includes(r.id) && r.decisionType === category).slice(0, 2);
 }
 
-export function objectionReason(name: string, rules: Rule[]): string {
+export function objectionReason(name: string, rules: Rule[], note?: string): string {
   const quoted = rules.map((r) => `"${redactSummary(r.text, 140)}"`).join(" and ");
-  return `Personify: ${name}'s rule ${quoted} applies to this. Change course so it holds, then carry on.`;
+  return `Personify: ${name}'s rule ${quoted} applies to this.${note ? ` ${name} ${note}.` : ""} Change course so it holds, then carry on.`;
 }

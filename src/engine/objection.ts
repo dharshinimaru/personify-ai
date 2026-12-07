@@ -22,6 +22,8 @@ export interface ObjectionInput {
   goal: string;
   redirections: string[];
   recentActions: string[];
+  /** One line of history about this very file, e.g. how often the user rewrote the agent's edits to it. */
+  note?: string;
   /** Historical fraction of agent actions that drew an objection (0..1). */
   baseRate?: number;
 }
@@ -96,6 +98,7 @@ function briefPrompt(input: ObjectionInput, ev: ObjectionEvidence): string {
   const lines = [`Goal: ${cut(input.goal || "unknown", 160)}`];
   for (const r of input.redirections.slice(-2)) lines.push(`User said earlier: ${cut(r, 80)}`);
   lines.push(`Action: ${cut(input.proposed ?? "(none)", 160)}`);
+  if (input.note) lines.push(`History: the user ${cut(input.note, 160)}`);
   ev.rules.slice(0, 8).forEach((r, i) => lines.push(`Rule ${i + 1}: ${cut(r.text, 100)}`));
   return lines.join("\n");
 }
@@ -114,6 +117,7 @@ function buildPrompt(input: ObjectionInput, ev: ObjectionEvidence): string {
     for (const a of recent) lines.push(`- ${cut(a, 100)}`);
   }
   lines.push(`Proposed action: ${cut(input.proposed ?? "(none)", 200)}`);
+  if (input.note) lines.push(`History: the user ${cut(input.note, 160)}`);
   if (input.options.length) lines.push(`Options: ${input.options.slice(0, 6).map((o) => cut(o, 60)).join(" | ")}`);
   const c = input.context;
   lines.push(

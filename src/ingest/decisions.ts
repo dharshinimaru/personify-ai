@@ -9,6 +9,7 @@ import { createHash } from "node:crypto";
 import { basename } from "node:path";
 import type { Decision, DecisionType, Signal } from "../shared/schema.js";
 import type { ParsedTurn as Turn } from "./claudeTranscripts.js";
+import { REWRITTEN, rewriteCategory, rewrittenPath } from "./rewrites.js";
 
 // ─── Redaction ────────────────────────────────────────────────────────
 
@@ -464,8 +465,35 @@ export function extractDecisions(
     // The user refused a tool use in the current window and no new agent action has followed yet:
     // their next message (an Esc marker, or a redirect) is part of the refusal, not an accept.
     let refusedJustNow = false;
+    // Files the agent edited that the user hasn't changed since: path -> the tool that edited it.
+    const agentEdits = new Map<string, string>();
 
     for (const turn of session) {
+      // Their own edit of a file the agent just wrote: a correction of that action. Handled apart so
+      // it never disturbs the window of messages around it.
+      if (turn.userEdited !== undefined) {
+        const tool = agentEdits.get(turn.userEdited);
+        const path = tool ? rewrittenPath(turn.userEdited, turn.cwd) : undefined;
+        agentEdits.delete(turn.userEdited);
+        if (tool && path) {
+          out.push({
+            id: sha1(`${turn.sessionId}:${turn.uuid}`),
+            userId,
+            timestamp: turn.timestamp,
+            source: "history",
+            agent: "claude_code",
+            chosenBy: "user",
+            context: { ...(turn.repo ? { repo: turn.repo } : {}), stack: stackFromPaths([path]), phase: "unknown" },
+            type: rewriteCategory(tool, path),
+            options: [],
+            proposed: redactSummary(`${tool}: ${path}`, 160),
+            chosen: REWRITTEN,
+            signal: "edit",
+            outcome: { status: "reverted" },
+          });
+        }
+        continue;
+      }
       // results of the previous turn become visible only to later turns ("strictly before")
       for (const r of pendingResults) results.push(r);
       if (results.length > 3) results.splice(0, results.length - 3);
@@ -517,6 +545,7 @@ export function extractDecisions(
           if (!isAskTool(u.name)) actions.push(describeUse(u));
           const p = filePathOf(u.input);
           if (p) recentPaths.push(p);
+          if (p && FILE_TOOLS.has(u.name) && u.name !== "Read") agentEdits.set(p, u.name);
         }
         if (recentPaths.length > 20) recentPaths.splice(0, recentPaths.length - 20);
         continue;

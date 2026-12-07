@@ -19,7 +19,7 @@ export function objectionGroup(d: Decision): ObjectionGroup {
   const o = actualOutcome(d);
   if (o.kind !== "verdict" || o.verdict !== "reject") return "none";
   const chosen = (d.chosen ?? "").trim().toLowerCase();
-  if (chosen === "interrupted" || chosen === "reject") return "action";
+  if (chosen === "interrupted" || chosen === "reject" || d.signal === "edit") return "action";
   if (matchRedLine({ description: d.proposed ?? "" }).matched) return "action";
   return "result";
 }

@@ -18,6 +18,8 @@ export interface ParsedToolResult extends ToolResult {
 
 export interface ParsedTurn extends Turn {
   toolResults: ParsedToolResult[];
+  /** Set on the harness's note that a file changed outside the agent. Only the path is kept. */
+  userEdited?: string;
 }
 
 const SKIP_TYPES = new Set([
@@ -101,6 +103,17 @@ function resultText(c: unknown, max = 600): string {
   return t.slice(0, max);
 }
 
+/** `edited_text_file` attachments: the file name only; any snippet in the record is never looked at. */
+function userEditTurn(rec: Record<string, unknown>): ParsedTurn | null {
+  const a = rec.attachment as { type?: unknown; filename?: unknown } | undefined;
+  if (a?.type !== "edited_text_file" || typeof a.filename !== "string" || rec.isSidechain === true) return null;
+  const cwd = str(rec.cwd);
+  return {
+    sessionId: str(rec.sessionId), uuid: str(rec.uuid), timestamp: str(rec.timestamp), role: "user", text: "",
+    toolUses: [], toolResults: [], isHuman: false, cwd, repo: cwd ? basename(cwd) : "", userEdited: a.filename,
+  };
+}
+
 function parseLine(line: string, maxResult = 600): ParsedTurn | null {
   let obj: unknown;
   try {
@@ -111,6 +124,7 @@ function parseLine(line: string, maxResult = 600): ParsedTurn | null {
   if (!obj || typeof obj !== "object" || Array.isArray(obj)) return null;
   const rec = obj as Record<string, unknown>;
   const type = rec.type;
+  if (type === "attachment") return userEditTurn(rec);
   if (type !== "user" && type !== "assistant") return null;
   if (SKIP_TYPES.has(type) || rec.isSidechain === true) return null;
   const message = rec.message;

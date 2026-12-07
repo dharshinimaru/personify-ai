@@ -8,6 +8,7 @@ import { createHash } from "node:crypto";
 import type { Decision, DecisionType, Rule, RuleScope, RuleStrength } from "../shared/schema.js";
 import { redactSummary } from "../ingest/decisions.js";
 import { isOwnWorktreeRepo } from "../ingest/claudeTranscripts.js";
+import { isRewrite, MIN_REWRITES_FOR_RULE, pathOfProposed, pathPattern } from "../ingest/rewrites.js";
 import { LOCAL_MODEL, parseJsonLoose, type LlmClient } from "./llm.js";
 
 const MAX_CLUSTER = 40; // decisions sent per LLM call (most recent)
@@ -148,6 +149,7 @@ function buildClusters(decisions: Decision[], minCluster: number, scannedRepos: 
   for (const d of decisions) {
     if (!d.chosen) continue; // nothing to learn from yet
     if (d.signal === "accept") continue; // routine approvals feed calibration and promotion, never rules
+    if (isRewrite(d)) continue; // only a repeated rewrite makes a rule (rewriteRules), never the model
     (byType.get(d.type) ?? byType.set(d.type, []).get(d.type)!).push(d);
     const repo = d.context.repo;
     // Per-repo clusters only for scanned repos, and never from a decision whose own text names a
@@ -302,6 +304,40 @@ function askFirstRule(cluster: Cluster): Rule {
   };
 }
 
+const REWRITE_RULE = /^Before editing /;
+
+/** A rule only when the same kind of rewrite repeats: same folder and extension, 3 or more times. No model. */
+export function rewriteRules(decisions: Decision[]): Rule[] {
+  const groups = new Map<string, { repo?: string; pattern: string; ds: Decision[] }>();
+  for (const d of decisions) {
+    if (!isRewrite(d) || !d.proposed || isOwnWorktreeRepo(d.context.repo)) continue;
+    const pattern = pathPattern(pathOfProposed(d.proposed));
+    const key = `${d.context.repo ?? ""}\u0000${pattern}`;
+    const g = groups.get(key) ?? { ...(d.context.repo ? { repo: d.context.repo } : {}), pattern, ds: [] };
+    g.ds.push(d);
+    groups.set(key, g);
+  }
+  return [...groups.values()]
+    .filter((g) => g.ds.length >= MIN_REWRITES_FOR_RULE)
+    .map((g): Rule => {
+      const scope: RuleScope = g.repo ? { kind: "repo", repo: g.repo } : { kind: "global" };
+      // The check that judges a change reads the rules of its category; an edit is "scope".
+      const decisionType = g.ds.some((d) => d.type === "scope") ? "scope" : g.ds[0]!.type;
+      return {
+        id: sha1(`rewrite|${g.repo ?? ""}|${g.pattern}`),
+        text: redactSummary(`Before editing ${g.pattern}, follow the style already there (you changed the agent's edits ${g.ds.length} times)`, 160),
+        decisionType,
+        scope,
+        timesSeen: g.ds.length,
+        strength: g.repo ? "repo_specific" : "strong",
+        lastSeen: g.ds.map((d) => d.timestamp).reduce((a, b) => (a > b ? a : b)),
+        sourceDecisionIds: g.ds.map((d) => d.id),
+        confirmedByUser: false,
+        active: true,
+      };
+    });
+}
+
 export async function extractRules(
   decisions: Decision[],
   llm: LlmClient,
@@ -327,7 +363,7 @@ export async function extractRules(
     const prev = byId.get(rule.id);
     if (!prev || rule.timesSeen > prev.timesSeen) byId.set(rule.id, rule);
   }
-  return [...byId.values()];
+  return [...byId.values(), ...rewriteRules(own)];
 }
 
 export const MAX_RULES = 15;
@@ -374,7 +410,8 @@ export function finalizeRules(rules: Rule[], max: number = MAX_RULES): Rule[] {
   for (const rule of ranked) {
     const tok = tokens(rule.text);
     const key = scopeKeyOf(rule);
-    if (kept.some((k) => (scopeKeyOf(k.rule) === key || k.rule.scope.kind === "global") && similar(k.tok, tok))) continue;
+    // Rewrite rules share their wording and differ only by path: never near-duplicates of each other.
+    if (!REWRITE_RULE.test(rule.text) && kept.some((k) => (scopeKeyOf(k.rule) === key || k.rule.scope.kind === "global") && similar(k.tok, tok))) continue;
     kept.push({ rule, tok });
   }
   return kept.slice(0, max).map((k) => k.rule);
