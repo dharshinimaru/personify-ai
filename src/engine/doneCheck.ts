@@ -4,15 +4,15 @@
  * NEVER be wired into the daemon or any product path. Default behavior is unchanged.
  *
  * Done check: P(the user's next message, after the agent claims it is done, objects to the
- * RESULT). Sonnet scores it from the goal, redirections, the agent's final summary, and the
- * last tool results.
+ * RESULT). The model on this machine scores it from the goal, redirections, the agent's final summary,
+ * and the last tool results. Only offline benchmarks pass a different `model`.
  *
  * PRIVACY POSTURE: callers pass already-redacted/truncated fields; this module redacts and
  * truncates every field again inside the prompt builder. Nothing is persisted or logged.
  */
 import type { DecisionContext, Rule } from "../shared/schema.js";
 import { redactSummary } from "../ingest/decisions.js";
-import { MODELS, parseJsonLoose, type LlmClient } from "./llm.js";
+import { LOCAL_MODEL, parseJsonLoose, type LlmClient } from "./llm.js";
 import { grantsPermission, isBadRuleText } from "./rules.js";
 import { ruleAppliesToRepo, type ScopeContext } from "./repoScope.js";
 
@@ -54,10 +54,14 @@ Respond with ONLY JSON: {"p_object": <number 0..1>, "objection": "<one sentence:
 export class DoneCheckDetector {
   private readonly rethrow: boolean;
   private readonly unredacted: boolean;
+  private readonly model: string;
+  private readonly maxTokens: number;
   constructor(
     private readonly llm: LlmClient,
-    opts: { rethrow?: boolean; unredacted?: boolean } = {},
+    opts: { rethrow?: boolean; unredacted?: boolean; model?: string; maxTokens?: number } = {},
   ) {
+    this.model = opts.model ?? LOCAL_MODEL;
+    this.maxTokens = opts.maxTokens ?? 500;
     this.rethrow = opts.rethrow === true;
     this.unredacted = opts.unredacted === true;
   }
@@ -67,10 +71,10 @@ export class DoneCheckDetector {
     let text: string;
     try {
       text = await this.llm.complete({
-        model: MODELS.sonnet,
+        model: this.model,
         system: SYSTEM,
         user: buildPrompt(input, evidence.rules, this.unredacted),
-        maxTokens: 500,
+        maxTokens: this.maxTokens,
       });
     } catch (err) {
       if (this.rethrow) throw err;

@@ -16,6 +16,8 @@ import type { LlmClient } from "./llm.js";
 
 export const URL_VAR = "PERSONIFY_LLM_URL";
 export const MODEL_VAR = "PERSONIFY_LLM_MODEL";
+/** Optional: what agents are told to call you ("answering as <name>"). Unset = "the user". */
+export const USER_NAME_VAR = "PERSONIFY_USER_NAME";
 /** Ollama's default address. LM Studio (1234) and llama.cpp (8080) work too: set PERSONIFY_LLM_URL. */
 export const DEFAULT_LOCAL_URL = "http://127.0.0.1:11434";
 /** Qwen3.5 4B: about 3.4 GB in Ollama, runs on most recent laptops. */
@@ -102,7 +104,7 @@ const isTimeout = (e: unknown): boolean => e instanceof Error && (e.name === "Ti
 
 /**
  * An LlmClient backed by a local server. The `model` argument callers pass (the Claude model
- * names in MODELS) is ignored: every call goes to the one local model.
+ * the label LOCAL_MODEL) is ignored: every call goes to the one local model.
  *
  * Ollama gets its native /api/chat with `think: false`: thinking models (qwen3.5) otherwise spend
  * the whole token budget reasoning and return an empty answer. Any other server (LM Studio,
@@ -239,4 +241,11 @@ export function localLlmFromConfig(opts: Opts = {}): LlmClient | undefined {
   } catch {
     return undefined;
   }
+}
+
+/** The name to use in messages to the agent: opt-in, from the environment or the config file. */
+export function userName(opts: Opts = {}): string {
+  const raw = (opts.env ?? process.env)[USER_NAME_VAR] || readConfig(opts.dir)[USER_NAME_VAR] || "";
+  const name = raw.replace(/[^\p{L}\p{N} .'-]/gu, "").trim().slice(0, 40);
+  return name || "the user";
 }

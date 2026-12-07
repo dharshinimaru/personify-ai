@@ -22,6 +22,9 @@ export function formatClaudeCode(
   try {
     if (!action || action.action === "allow") return { exitCode: 0 };
 
+    // Shown to the user in their terminal; never enters the agent's context.
+    if (action.action === "inform") return nonEmpty(action.message) ? json({ systemMessage: action.message }) : { exitCode: 0 };
+
     switch (nativeEvent) {
       case "Stop":
         // Loop guard: never block again when already continuing from a Stop hook.

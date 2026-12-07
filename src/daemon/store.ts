@@ -6,23 +6,27 @@
  * `data` column; key fields are mirrored as real columns for indexing.
  */
 import Database from "better-sqlite3";
-import { mkdirSync, chmodSync } from "node:fs";
-import { homedir } from "node:os";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type {
   AgentEvent,
   AgentName,
   AutonomySetting,
+  BehaviourKind,
+  BehaviourRecord,
   CalibrationPoint,
   Decision,
   DecisionType,
   DriftEvent,
   Rule,
   Task,
+  TrustSetting,
+  TurnFeedback,
   UserSettings,
 } from "../shared/schema.js";
 
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 /**
  * An escalation waiting for the user (Track B writes, Track C's `inbox` reads).
@@ -39,6 +43,20 @@ export interface InboxRecord {
   status: "open" | "answered" | "dismissed";
   createdAt: string;
   resolvedAt?: string;
+  /** Absent = an escalation (older rows). "held" = denied while the user was away and still needs them. */
+  kind?: "escalation" | "question" | "held";
+  /** Enough to act on a held item later: tool name and a redacted description. */
+  tool?: string;
+  what?: string;
+}
+
+export interface BehaviourFilter {
+  behaviour?: BehaviourKind;
+  category?: DecisionType;
+  repo?: string;
+  sessionId?: string;
+  /** ISO timestamp, inclusive. */
+  since?: string;
 }
 
 /** ~/.personify, or $PERSONIFY_HOME when set (tests, scratch runs). */
@@ -92,6 +110,25 @@ export interface Store {
   setCompacted(sessionId: string, value: boolean): void;
   /** Atomically returns true and clears the flag only if it was set; else false. */
   consumeCompacted(sessionId: string): boolean;
+
+  upsertBehaviour(r: BehaviourRecord): void;
+  getBehaviour(id: string): BehaviourRecord | undefined;
+  /** Oldest first. */
+  listBehaviour(filter?: BehaviourFilter): BehaviourRecord[];
+
+  /** Per (behaviour key, repo); repo "" = every repo. */
+  setBehaviourMode(key: string, repo: string, mode: "shadow" | "auto"): void;
+  listBehaviourModes(): { name: string; repo: string; mode: "shadow" | "auto" }[];
+
+  insertTurnFeedback(f: TurnFeedback): void;
+  listTurnFeedback(): TurnFeedback[];
+
+  setTrust(t: TrustSetting): void;
+  listTrust(): TrustSetting[];
+
+  /** Small settings and bookmarks (away mode, last user message time, ...). */
+  getKv(key: string): string | undefined;
+  setKv(key: string, value: string): void;
 
   close(): void;
 }
@@ -192,6 +229,50 @@ const MIGRATIONS: string[] = [
     data TEXT NOT NULL
   );
   CREATE INDEX idx_inbox_status ON inbox(status, created_at);
+  `,
+  // v4: behaviours beyond permission prompts, per-repo trust, away state. Additive only.
+  `
+  CREATE TABLE IF NOT EXISTS behaviour_log (
+    id TEXT PRIMARY KEY,
+    behaviour TEXT NOT NULL,
+    category TEXT NOT NULL,
+    repo TEXT,
+    session_id TEXT NOT NULL,
+    ts TEXT NOT NULL,
+    data TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_behaviour_key ON behaviour_log(behaviour, category, ts);
+  CREATE INDEX IF NOT EXISTS idx_behaviour_session ON behaviour_log(session_id, ts);
+
+  CREATE TABLE IF NOT EXISTS behaviour_modes (
+    key TEXT NOT NULL,
+    repo TEXT NOT NULL DEFAULT '',
+    mode TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (key, repo)
+  );
+
+  CREATE TABLE IF NOT EXISTS turn_feedback (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    ts TEXT NOT NULL,
+    repo TEXT,
+    data TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS trust_levels (
+    category TEXT NOT NULL,
+    repo TEXT NOT NULL DEFAULT '',
+    level TEXT NOT NULL,
+    source TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (category, repo)
+  );
+
+  CREATE TABLE IF NOT EXISTS kv (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  );
   `,
 ];
 
@@ -334,6 +415,57 @@ export function openStore(dbPath?: string): Store {
   });
 
   return {
+    upsertBehaviour(r) {
+      db.prepare(
+        `INSERT INTO behaviour_log (id, behaviour, category, repo, session_id, ts, data)
+         VALUES (@id, @behaviour, @category, @repo, @session_id, @ts, @data)
+         ON CONFLICT(id) DO UPDATE SET category=excluded.category, repo=excluded.repo, ts=excluded.ts, data=excluded.data`,
+      ).run({ id: r.id, behaviour: r.behaviour, category: r.category, repo: r.repo ?? null, session_id: r.sessionId, ts: r.ts, data: json(r) });
+    },
+    getBehaviour: (id) => parse<BehaviourRecord>(db.prepare(`SELECT data FROM behaviour_log WHERE id = ?`).get(id) as { data: string } | undefined),
+    listBehaviour(filter = {}) {
+      const where: string[] = [];
+      const params: Record<string, unknown> = {};
+      const eq: [string, unknown][] = [["behaviour", filter.behaviour], ["category", filter.category], ["repo", filter.repo], ["session_id", filter.sessionId]];
+      for (const [col, v] of eq) {
+        if (v === undefined) continue;
+        where.push(`${col} = @${col}`);
+        params[col] = v;
+      }
+      if (filter.since !== undefined) {
+        where.push("ts >= @since");
+        params.since = filter.since;
+      }
+      const sql = `SELECT data FROM behaviour_log${where.length ? " WHERE " + where.join(" AND ") : ""} ORDER BY ts ASC, rowid ASC`;
+      return parseAll<BehaviourRecord>(db.prepare(sql).all(params) as { data: string }[]);
+    },
+
+    setBehaviourMode(key, repo, mode) {
+      db.prepare(
+        `INSERT INTO behaviour_modes (key, repo, mode, updated_at) VALUES (?, ?, ?, ?)
+         ON CONFLICT(key, repo) DO UPDATE SET mode=excluded.mode, updated_at=excluded.updated_at`,
+      ).run(key, repo, mode, new Date().toISOString());
+    },
+    listBehaviourModes: () => db.prepare(`SELECT key AS name, repo, mode FROM behaviour_modes ORDER BY name, repo`).all() as { name: string; repo: string; mode: "shadow" | "auto" }[],
+
+    insertTurnFeedback(f) {
+      db.prepare(`INSERT OR REPLACE INTO turn_feedback (id, session_id, ts, repo, data) VALUES (?, ?, ?, ?, ?)`).run(f.id, f.sessionId, f.timestamp, f.repo ?? null, json(f));
+    },
+    listTurnFeedback: () => parseAll<TurnFeedback>(db.prepare(`SELECT data FROM turn_feedback ORDER BY ts ASC, rowid ASC`).all() as { data: string }[]),
+
+    setTrust(t) {
+      db.prepare(
+        `INSERT INTO trust_levels (category, repo, level, source, updated_at) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(category, repo) DO UPDATE SET level=excluded.level, source=excluded.source, updated_at=excluded.updated_at`,
+      ).run(t.category, t.repo, t.level, t.source, new Date().toISOString());
+    },
+    listTrust: () => db.prepare(`SELECT category, repo, level, source FROM trust_levels ORDER BY category, repo`).all() as TrustSetting[],
+
+    getKv: (key) => (db.prepare(`SELECT value FROM kv WHERE key = ?`).get(key) as { value: string } | undefined)?.value,
+    setKv(key, value) {
+      db.prepare(`INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`).run(key, value);
+    },
+
     setCompacted(sessionId, value) {
       q.setCompacted.run({
         session_id: sessionId,
@@ -482,6 +614,28 @@ export function openStore(dbPath?: string): Store {
 
     close() {
       db.close();
+    },
+  };
+}
+
+/**
+ * A store over a throwaway COPY of the database, for read-only commands (status, audit, report,
+ * replay --dry-run). Opening the real file would migrate it under a running daemon; the copy takes
+ * the migration instead and is deleted on close. Writes through it are lost on purpose.
+ */
+export function openSnapshotStore(dbPath: string = defaultDbPath()): Store {
+  const dir = mkdtempSync(join(tmpdir(), "personify-snap-"));
+  const copy = join(dir, "snapshot.db");
+  for (const suffix of ["", "-wal"]) if (existsSync(dbPath + suffix)) copyFileSync(dbPath + suffix, copy + suffix);
+  const store = openStore(copy);
+  return {
+    ...store,
+    close() {
+      try {
+        store.close();
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
     },
   };
 }

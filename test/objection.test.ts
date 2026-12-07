@@ -8,7 +8,7 @@ import {
   type ObjectionEvidence,
   type ObjectionInput,
 } from "../src/engine/objection.js";
-import { MODELS, type LlmClient } from "../src/engine/llm.js";
+import { LOCAL_MODEL, type LlmClient } from "../src/engine/llm.js";
 import type { Decision, Rule } from "../src/shared/schema.js";
 
 type CompleteArgs = Parameters<LlmClient["complete"]>[0];
@@ -113,7 +113,7 @@ describe("ObjectionDetector: normal path parsing", () => {
     expect(score.ruleIds).toEqual(["rule-a"]);
     expect(score.rationale).toBe("Conflicts with the no-new-deps rule.");
     expect(score).not.toHaveProperty("redLine");
-    expect(complete.mock.calls[0]![0].model).toBe(MODELS.sonnet);
+    expect(complete.mock.calls[0]![0].model).toBe(LOCAL_MODEL);
   });
 
   it.each([
@@ -356,7 +356,7 @@ describe("ObjectionDetector: prompt contents", () => {
     const { llm, complete } = fakeLlm(OK(0.2));
     await new ObjectionDetector(llm).score(input(), EMPTY);
     const args = complete.mock.calls[0]![0];
-    expect(args.model).toBe(MODELS.sonnet);
+    expect(args.model).toBe(LOCAL_MODEL);
     expect(args.system).toContain("OBJECT");
     expect(args.maxTokens).toBe(500);
   });
@@ -504,7 +504,7 @@ describe("summarizeGoal", () => {
     expect(user.length).toBeLessThanOrEqual(1500);
     expect(user).toBe(prompt.slice(0, 1500));
     expect(user).not.toContain("TAILMARK");
-    expect(complete.mock.calls[0]![0].model).toBe(MODELS.haiku);
+    expect(complete.mock.calls[0]![0].model).toBe(LOCAL_MODEL);
   });
 
   it("redacts the result and caps it at 200 chars", async () => {

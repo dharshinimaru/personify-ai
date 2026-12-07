@@ -241,11 +241,87 @@ export type HookAction =
   | { action: "deny"; reason: string } // block a tool call; reason is shown to the agent
   | { action: "inject"; context: string } // add text to the agent's context
   | { action: "answer"; answer: string; decisionId: string } // answer the agent as the user
-  | { action: "escalate"; question: string; decisionId: string }; // ping the user, let the agent wait
+  | { action: "escalate"; question: string; decisionId: string } // ping the user, let the agent wait
+  | { action: "inform"; message: string }; // shown to the USER (not the agent), e.g. the away summary
 
 /** Native output the hook shim prints. Shapes differ per agent; daemon/format produces it. */
 export interface NativeHookOutput {
   stdout?: string;
   stderr?: string;
   exitCode: 0 | 2;
+}
+
+// ─── Behaviours beyond permission prompts (v1) ────────────────────────
+
+/**
+ * done: "you'd say it isn't done" (stop). question: answer the agent's question as the user.
+ * objection: stop work the user would reject, before it happens (pre_tool).
+ */
+export type BehaviourKind = "done" | "question" | "objection";
+
+/**
+ * "accepted" = acting would have been (or was) right, "rejected" = wrong, "undone" = Personify acted
+ * and the user reversed it, "noise" = the user's reply says nothing about it.
+ */
+export type BehaviourOutcome = "pending" | "accepted" | "rejected" | "undone" | "noise";
+
+/** One guess in the behaviour log. Free text is redacted and capped; never raw prompts or code. */
+export interface BehaviourRecord {
+  id: string;
+  behaviour: BehaviourKind;
+  category: DecisionType;
+  repo?: string;
+  sessionId: string;
+  ts: string;
+  outcome: BehaviourOutcome;
+  /** Model/prior score before calibration. Absent until scored (or when scoring failed). */
+  raw?: number;
+  /** Calibrated probability that acting is right. */
+  p?: number;
+  threshold: number;
+  /** true = made while this key was on auto. */
+  live: boolean;
+  /** true = Personify actually acted (blocked a stop, denied a tool, answered a question). */
+  auto?: boolean;
+  /** Claude Code permission_mode when it fired. */
+  mode?: string;
+  source?: "replay";
+  /** question: redacted question text and option labels; the predicted option; the user's. */
+  question?: string;
+  options?: string[];
+  choice?: string;
+  answer?: string;
+  /** Redacted description of the action (objection) or the evidence for an answer. */
+  what?: string;
+  evidence?: string;
+  /** What Personify told the agent when it acted. */
+  reason?: string;
+  ruleIds?: string[];
+}
+
+/** Per category (and repo): may Personify earn the right to act, or is it always the user's call? */
+export type TrustLevel = "auto" | "ask" | "always_me";
+
+export interface TrustSetting {
+  category: DecisionType;
+  /** "" = every repo. */
+  repo: string;
+  level: TrustLevel;
+  source: "user" | "agent_settings" | "permission_mode";
+}
+
+/** What the user's next message said about how much the agent should have asked. */
+export type MetaFeedback = "more_autonomy" | "less_autonomy";
+
+/** About the turn before a user prompt. Counts and paths only, never content. */
+export interface TurnFeedback {
+  id: string;
+  sessionId: string;
+  timestamp: string;
+  repo?: string;
+  meta?: MetaFeedback;
+  /** Files the agent edited in that turn (repo-relative). */
+  agentFiles: string[];
+  /** Of those, files that changed again before the user's next message. */
+  userChanged: string[];
 }

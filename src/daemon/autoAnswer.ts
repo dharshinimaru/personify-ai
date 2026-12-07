@@ -41,6 +41,14 @@ export const PROMOTION = {
   minLive: 10,
 } as const;
 
+export type Gates = { [K in keyof typeof PROMOTION]: number };
+
+/**
+ * For a category the user already allows in their own agent settings (trust level "auto"): half the
+ * samples. Precision and the clean tail are the same.
+ */
+export const TRUSTED_GATES: Gates = { ...PROMOTION, minLabelled: 25, minWouldAct: 10, minLive: 5 };
+
 /** Types that can never be switched to auto. */
 export const NEVER_AUTO: ReadonlySet<DecisionType> = new Set<DecisionType>(["destructive"]);
 
@@ -175,30 +183,30 @@ export interface TypeStatus {
   liveShadow: number;
 }
 
-export function promotionStatus(records: PermissionRecord[], type: DecisionType): TypeStatus {
+export function promotionStatus(records: PermissionRecord[], type: DecisionType, gates: Gates = PROMOTION): TypeStatus {
   const all = records.filter((r) => r.type === type);
   // Shadow records only: live ones were shaped by the auto answer itself. An undone auto answer
   // still counts as a miss so a type that was paused must earn READY again.
-  const shadow = all.filter((r) => !r.live).slice(-PROMOTION.window);
+  const shadow = all.filter((r) => !r.live).slice(-gates.window);
   const undone = all.filter((r) => r.auto && r.outcome !== "accepted");
   const wa = shadow.filter((r) => r.p >= r.threshold);
   const right = wa.filter((r) => r.outcome === "accepted").length;
   const precision = wa.length ? right / wa.length : null;
   const lastUndo = undone.length ? undone[undone.length - 1]!.ts : null;
-  const tail = wa.filter((r) => lastUndo === null || r.ts > lastUndo).slice(-PROMOTION.cleanTail);
-  const recentMisses = wa.slice(-PROMOTION.cleanTail).filter((r) => r.outcome !== "accepted").length;
+  const tail = wa.filter((r) => lastUndo === null || r.ts > lastUndo).slice(-gates.cleanTail);
+  const recentMisses = wa.slice(-gates.cleanTail).filter((r) => r.outcome !== "accepted").length;
   // Live = a prompt the user answered. Records from self-approving modes, or from before the mode
   // was logged, can't be told apart from Claude Code approving on its own, so they don't count.
   const live = all.filter((r) => !r.live && r.source !== "replay" && isUserDecision(r));
   const liveMisses = live.filter((r) => r.p >= r.threshold && r.outcome !== "accepted").length;
   const missing: string[] = [];
   if (NEVER_AUTO.has(type)) missing.push("this type always asks you");
-  if (shadow.length < PROMOTION.minLabelled) missing.push(`${PROMOTION.minLabelled - shadow.length} more answered prompts`);
-  if (wa.length < PROMOTION.minWouldAct) missing.push(`${PROMOTION.minWouldAct - wa.length} more cases where it would act`);
-  if (precision !== null && precision < PROMOTION.minPrecision) missing.push(`accuracy ${Math.round(precision * 100)}% (needs ${PROMOTION.minPrecision * 100}%)`);
+  if (shadow.length < gates.minLabelled) missing.push(`${gates.minLabelled - shadow.length} more answered prompts`);
+  if (wa.length < gates.minWouldAct) missing.push(`${gates.minWouldAct - wa.length} more cases where it would act`);
+  if (precision !== null && precision < gates.minPrecision) missing.push(`accuracy ${Math.round(precision * 100)}% (needs ${gates.minPrecision * 100}%)`);
   if (recentMisses > 0) missing.push(`${recentMisses} recent miss${recentMisses === 1 ? "" : "es"}`);
-  if (lastUndo !== null && tail.length < PROMOTION.cleanTail) missing.push(`${PROMOTION.cleanTail - tail.length} clean cases since you last undid an answer`);
-  if (live.length < PROMOTION.minLive) missing.push(`${PROMOTION.minLive - live.length} more live prompts (replayed history alone is not enough)`);
+  if (lastUndo !== null && tail.length < gates.cleanTail) missing.push(`${gates.cleanTail - tail.length} clean cases since you last undid an answer`);
+  if (live.length < gates.minLive) missing.push(`${gates.minLive - live.length} more live prompts (replayed history alone is not enough)`);
   else if (liveMisses > 0) missing.push(`${liveMisses} live miss${liveMisses === 1 ? "" : "es"}`);
   return {
     type, labelled: shadow.length, wouldAct: wa.length, rightWhenActing: right, precision, recentMisses,

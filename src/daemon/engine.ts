@@ -40,7 +40,9 @@ export async function loadEngine(store?: Store): Promise<EngineHandle> {
     if (typeof mod.handle === "function") {
       if (store && typeof mod.configureEngine === "function") {
         try {
-          (mod.configureEngine as (d: { store: Store }) => void)({ store });
+          // The model on this machine (loopback only). Without it nothing is scored and nothing acts.
+          const local = (await import("../engine/localLlm.js")).localLlmFromConfig();
+          (mod.configureEngine as (d: { store: Store; llm?: unknown }) => void)({ store, ...(local ? { llm: local } : {}) });
         } catch {
           // engine keeps its own default deps
         }
@@ -53,7 +55,7 @@ export async function loadEngine(store?: Store): Promise<EngineHandle> {
   return stubHandle;
 }
 
-const VALID_ACTIONS = new Set(["allow", "deny", "inject", "answer", "escalate"]);
+const VALID_ACTIONS = new Set(["allow", "deny", "inject", "answer", "escalate", "inform"]);
 
 function isHookAction(v: unknown): v is HookAction {
   return (

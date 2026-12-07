@@ -48,7 +48,7 @@ function firstMeaningfulLine(text: string): string {
  * Goal line from a raw prompt. `<pasted_content>` wrappers are stripped: the user's own words
  * outside the paste win; if the prompt is only a paste, the paste's first meaningful line is used.
  */
-function summarizePrompt(prompt: string): string {
+export function summarizePrompt(prompt: string): string {
   const withoutSystem = prompt.replace(SYSTEM_BLOCK, " ");
   const pasted = [...withoutSystem.matchAll(PASTE_BLOCK)].map((m) => m[1] ?? "").join("\n");
   const typed = withoutSystem.replace(PASTE_BLOCK, " ").replace(/```[\s\S]*?(```|$)/g, " [code] ");
@@ -58,7 +58,7 @@ function summarizePrompt(prompt: string): string {
 }
 
 /** Acknowledgements like "yes" or "continue" are not redirections. */
-const isTrivial = (summary: string): boolean => summary.split(/\s+/).filter(Boolean).length < 3;
+export const isTrivial = (summary: string): boolean => summary.split(/\s+/).filter(Boolean).length < 3;
 
 export function captureGoal(store: Store, event: AgentEvent, rawPrompt: unknown): Task | undefined {
   if (typeof rawPrompt !== "string" || !rawPrompt.trim()) return undefined;

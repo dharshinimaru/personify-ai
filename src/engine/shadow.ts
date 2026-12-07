@@ -16,7 +16,7 @@ import type { Store } from "../daemon/store.js";
 import { YES, classify, describeUse, isCorrection, redactSummary } from "../ingest/decisions.js";
 import type { LlmClient } from "./llm.js";
 import { ObjectionDetector, selectRules } from "./objection.js";
-import { DoneCheckDetector } from "./doneCheck.js";
+import { DoneCheckDetector, selectActiveRules } from "./doneCheck.js";
 import { splitGoal, taskIdFor } from "./taskGoal.js";
 
 export type ShadowLabel = "accept" | "reject" | "noise";
@@ -92,18 +92,30 @@ export interface ScoreDeps {
   llm: LlmClient;
 }
 
+export interface ShadowScore {
+  pObject: number;
+  ruleIds: string[];
+}
+
+/** What the model is shown, when it should differ from the stored record (never stored). */
+export interface ScoreOverride {
+  proposed?: string;
+  rules?: Rule[];
+}
+
 /** Scores the recorded event with the existing detector and writes P(object). Never throws. */
 export async function scoreShadow(
   deps: ScoreDeps,
   event: AgentEvent,
   f: ShadowFeatures,
   agentSummary?: string,
-): Promise<void> {
+  over: ScoreOverride = {},
+): Promise<ShadowScore | undefined> {
   try {
     const { store, llm } = deps;
-    if (f.redLine) return; // already scored 1 by the red line; no LLM
+    if (f.redLine) return undefined; // already scored 1 by the red line; no LLM
     const record = store.getDecision(shadowId(event.id));
-    if (!record) return;
+    if (!record) return undefined;
     const task = store.getTask(taskIdFor(event.sessionId));
     const { goal, redirections } = splitGoal(task?.goal ?? "");
     const rules: Rule[] = store.listRules({ activeOnly: true });
@@ -120,7 +132,7 @@ export async function scoreShadow(
           context: record.context,
           baseRate: BASE_RATE,
         },
-        { rules: rules.filter((r) => r.decisionType === "done_ness").slice(0, 8) },
+        { rules: selectActiveRules(rules, event.repo, 8) },
       );
       ({ pObject, ruleIds } = s);
       rationale = s.objection;
@@ -130,13 +142,13 @@ export async function scoreShadow(
           type: record.type,
           context: record.context,
           options: [],
-          ...(record.proposed ? { proposed: record.proposed } : {}),
+          ...(over.proposed ?? record.proposed ? { proposed: over.proposed ?? record.proposed } : {}),
           goal: goal || "unknown goal",
           redirections,
           recentActions: [],
           baseRate: BASE_RATE,
         },
-        { rules: selectRules(record, rules), similarRejects: [] },
+        { rules: over.rules ?? selectRules(record, rules), similarRejects: [] },
       );
       ({ pObject, ruleIds } = s);
       rationale = s.rationale;
@@ -159,8 +171,9 @@ export async function scoreShadow(
     };
     if (next.chosen === "accept" || next.chosen === "reject") next.correct = next.prediction!.choice === next.chosen;
     store.upsertDecision(next);
+    return { pObject, ruleIds };
   } catch {
-    // shadow scoring is best-effort
+    return undefined; // shadow scoring is best-effort
   }
 }
 

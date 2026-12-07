@@ -12,7 +12,8 @@ describe("loadEngine with a real-shaped engine module", () => {
     const store = openStore(":memory:");
     const h = await loadEngine(store);
     expect(h).toBe(handle);
-    expect(configureEngine).toHaveBeenCalledWith({ store });
+    // The daemon also hands the engine the model on this machine, never a cloud one.
+    expect(configureEngine).toHaveBeenCalledWith({ store, llm: expect.objectContaining({ name: expect.stringMatching(/^local:/) }) });
     store.close();
   });
 

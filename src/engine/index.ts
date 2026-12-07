@@ -4,39 +4,59 @@
  * Routing:
  *  - credential red line (needs the RAW tool input) → escalate
  *  - session_start (any source)                     → inject render()
- *  - stop                                           → done-check (+ shadow log)
- *  - prompt_submit                                  → capture the task goal, label shadow records
- *  - pre_tool                                       → shadow-log, allow
+ *  - stop                                           → your question answered, or the done check
+ *  - prompt_submit                                  → capture the task goal, label open guesses
+ *  - pre_tool                                       → AskUserQuestion, or work you'd reject
+ *  - post_tool                                      → learn the answer to a question
  *  - everything else                                → allow
  *
- * Fails open: any error yields { action: "allow" }. Shadow scoring runs in the background so it
- * never delays the hook; call `flushShadow()` to await it (tests, shutdown).
+ * Every new behaviour (done check, answering, catching work) scores in shadow and acts only when the
+ * user turned it on after it was READY (behaviour/ledger.ts), and only for Claude Code.
+ *
+ * Fails open: any error, timeout or missing model yields { action: "allow" }. Shadow scoring runs in
+ * the background so it never delays the hook; call `flushShadow()` to await it (tests, shutdown).
  */
-import type { AgentEvent, HookAction } from "../shared/schema.js";
+import type { AgentEvent, BehaviourKind, BehaviourRecord, DecisionType, HookAction } from "../shared/schema.js";
 import { openStore, type Store } from "../daemon/store.js";
 import { redactSummary } from "../ingest/decisions.js";
 import type { LlmClient } from "./llm.js";
-import { localLlmFromConfig } from "./localLlm.js";
+import { localLlmFromConfig, userName } from "./localLlm.js";
 import { credentialEscalation } from "./gate.js";
 import { renderContext } from "./contextKeeper.js";
-import { repoFromCwd } from "./repoScope.js";
-import { captureGoal, taskIdFor } from "./taskGoal.js";
+import { repoFromCwd, type RepoInfo } from "./repoScope.js";
+import { captureGoal, splitGoal, taskIdFor } from "./taskGoal.js";
 import { doneCheck } from "./stopCheck.js";
-import { labelSession, recordShadow, scoreShadow, shadowId, type ShadowFeatures } from "./shadow.js";
+import { labelSession, recordShadow, scoreShadow, shadowId, type ScoreOverride, type ShadowFeatures, type ShadowScore } from "./shadow.js";
 import { selectActiveRules } from "./doneCheck.js";
+import { sessionActivity } from "./activity.js";
+import { neverAutoReason, permissionType } from "../daemon/autoAnswer.js";
+import { OllamaScoringEngine, type ScoringEngine } from "../daemon/localScoring.js";
+import { behaviourKey } from "./behaviour/keys.js";
+import { behaviourMode, calibrate, saveScore, settle, thresholdFor } from "./behaviour/ledger.js";
+import { labelAskAnswer, labelOnPrompt } from "./behaviour/label.js";
+import { doneReason, doneReasonRules } from "./behaviour/done.js";
+import { changesSomething, describeChange, objectionCategory, objectionReason, objectionRules } from "./behaviour/objection.js";
+import { answerReason, neverAnswerReason, pastAnswers, questionCategory, questionFromText, questionsFromTool, scoreQuestion, type AgentQuestion } from "./behaviour/question.js";
+import { recordTurnFeedback, stampAgentFiles } from "./turnFeedback.js";
 
 export interface EngineDeps {
   store: Store;
-  /** Enables background P(object) scoring. Omit to log features only. */
+  /** Enables scoring with the model on this machine. Omit to log features only. */
   llm?: LlmClient;
   /** Max concurrent background scoring calls (default 4); extra events are logged unscored. */
   maxInFlight?: number;
+  /** How long an acting behaviour may wait for the model before the hook allows (default 3000ms). */
+  deadlineMs?: number;
+  /** What agents are told to call the user. Default: from config, else "the user". */
+  name?: string;
+  /** Scores multiple-choice questions (tests). Default: the same local model as `llm`. */
+  scoring?: ScoringEngine;
 }
 
 const ALLOW: HookAction = { action: "allow" };
 let deps: EngineDeps | undefined;
 let defaulted = false;
-const inFlight = new Set<Promise<void>>();
+const inFlight = new Set<Promise<unknown>>();
 
 export function configureEngine(d: EngineDeps | undefined): void {
   deps = d;
@@ -49,7 +69,7 @@ function getDeps(): EngineDeps | undefined {
   try {
     let llm: LlmClient | undefined;
     try {
-      llm = localLlmFromConfig(); // a model on this machine; env var, else ~/.personify/config, else Ollama defaults
+      llm = localLlmFromConfig(); // a model on this machine; env var, else the config file, else Ollama defaults
     } catch {
       llm = undefined;
     }
@@ -61,7 +81,24 @@ function getDeps(): EngineDeps | undefined {
 }
 
 export async function flushShadow(): Promise<void> {
-  await Promise.allSettled([...inFlight]);
+  while (inFlight.size) await Promise.allSettled([...inFlight]);
+}
+
+function track<T>(p: Promise<T>): Promise<T> {
+  const q = p.finally(() => inFlight.delete(q));
+  q.catch(() => undefined);
+  inFlight.add(q);
+  return p;
+}
+
+/** The result, or undefined once the deadline passes. The work carries on and is still recorded. */
+async function within<T>(p: Promise<T>, ms: number): Promise<T | undefined> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([p.catch(() => undefined), new Promise<undefined>((r) => (timer = setTimeout(() => r(undefined), ms)))]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -83,17 +120,186 @@ function features(d: EngineDeps, event: AgentEvent, extra: Partial<ShadowFeature
   };
 }
 
-function shadow(d: EngineDeps, event: AgentEvent, f: ShadowFeatures, agentSummary?: string): void {
+/** Log the event, and score it with the model unless there's none, it's a red line, or we're busy. */
+function shadow(
+  d: EngineDeps,
+  event: AgentEvent,
+  f: ShadowFeatures,
+  agentSummary?: string,
+  opts: { over?: ScoreOverride; score?: boolean; force?: boolean } = {},
+): Promise<ShadowScore | undefined> {
+  const none = Promise.resolve(undefined);
   try {
     recordShadow(d.store, event, f);
   } catch {
-    return;
+    return none;
   }
-  if (!d.llm || f.redLine || inFlight.size >= (d.maxInFlight ?? 4)) return;
-  const p: Promise<void> = scoreShadow({ store: d.store, llm: d.llm }, event, f, agentSummary).finally(() => {
-    inFlight.delete(p);
+  if (!d.llm || f.redLine || opts.score === false) return none;
+  if (!opts.force && inFlight.size >= (d.maxInFlight ?? 4)) return none;
+  return track(scoreShadow({ store: d.store, llm: d.llm }, event, f, agentSummary, opts.over));
+}
+
+/** A fresh, unscored guess in the behaviour log. */
+function open(
+  d: EngineDeps,
+  event: AgentEvent,
+  input: Record<string, unknown>,
+  behaviour: BehaviourKind,
+  category: DecisionType,
+  extra: Partial<BehaviourRecord> = {},
+  suffix = "",
+): { record: BehaviourRecord; on: boolean } {
+  const mode = behaviourMode(d.store, behaviourKey(behaviour, category), event.repo);
+  const record: BehaviourRecord = {
+    id: `bh:${event.id}${suffix}`,
+    behaviour,
+    category,
+    ...(event.repo ? { repo: event.repo } : {}),
+    sessionId: event.sessionId,
+    ts: event.timestamp,
+    outcome: "pending",
+    threshold: thresholdFor(d.store),
+    live: mode === "auto",
+    ...(typeof input.permission_mode === "string" ? { mode: input.permission_mode.slice(0, 24) } : {}),
+    ...extra,
+  };
+  d.store.upsertBehaviour(record);
+  return { record, on: mode === "auto" && event.agent === "claude_code" };
+}
+
+/** Calibrate a raw score and store it on the record. */
+async function scored(d: EngineDeps, r: BehaviourRecord, raw: number, patch: Partial<BehaviourRecord> = {}): Promise<number> {
+  const p = await calibrate(d.store, r.behaviour, r.category, raw);
+  saveScore(d.store, r.id, { raw, p, ...patch });
+  return p;
+}
+
+const acted = (d: EngineDeps, id: string, reason: string): void => void saveScore(d.store, id, { auto: true, reason });
+const alreadyActed = (d: EngineDeps, sessionId: string, behaviour: BehaviourKind): BehaviourRecord[] =>
+  d.store.listBehaviour({ sessionId, behaviour }).filter((r) => r.auto && r.outcome === "pending");
+const name = (d: EngineDeps): string => d.name ?? userName();
+
+// ─── done check ────────────────────────────────────────────────────────
+
+async function onDoneClaim(d: EngineDeps, event: AgentEvent, input: Record<string, unknown>, info: RepoInfo, summary: string | undefined): Promise<HookAction> {
+  const stopHookActive = input.stop_hook_active === true;
+  const checklist = doneCheck(d.store, event, stopHookActive, info);
+  const act = sessionActivity(d.store, event.sessionId);
+  const f = features(d, event, { stopHookActive, blocked: checklist.action === "deny", isAsk: false });
+  // Nothing was done this turn: there is no result to object to.
+  if (!act.edited && !act.ranCommand) {
+    void shadow(d, event, f, summary, { score: false });
+    return checklist;
+  }
+  // Only the latest claim of a turn is judged by the user's next message.
+  for (const r of d.store.listBehaviour({ sessionId: event.sessionId, behaviour: "done" })) {
+    if (r.outcome === "pending" && !r.auto) settle(d.store, r.id, "noise");
+  }
+  const blockedThisTurn = alreadyActed(d, event.sessionId, "done").length > 0;
+  const { record, on } = open(d, event, input, "done", "done_ness");
+  const mayAct = on && !stopHookActive && !blockedThisTurn;
+  const result = shadow(d, event, f, summary, { force: mayAct });
+  const judged = track(result.then(async (s) => (s ? { p: await scored(d, record, s.pObject, { ruleIds: s.ruleIds }), ruleIds: s.ruleIds } : undefined)));
+  if (!mayAct) return checklist;
+
+  const verdict = await within(judged, d.deadlineMs ?? 3000);
+  if (!verdict || verdict.p < record.threshold) return checklist;
+  const goal = splitGoal(d.store.getTask(taskIdFor(event.sessionId))?.goal ?? "").goal;
+  const rules = doneReasonRules(d.store, event.repo, info.root, goal, act.editedPaths, verdict.ruleIds);
+  if (rules.length === 0) return checklist; // nothing of the user's to point at
+  const reason = doneReason(name(d), rules);
+  acted(d, record.id, reason);
+  return { action: "deny", reason };
+}
+
+// ─── questions ─────────────────────────────────────────────────────────
+
+/** Put a question the user still has to answer in the inbox. No notification: they see it in the agent. */
+function toInbox(d: EngineDeps, event: AgentEvent, id: string, q: AgentQuestion): void {
+  d.store.insertInbox({
+    id,
+    decisionId: id,
+    sessionId: event.sessionId,
+    agent: event.agent,
+    ...(event.repo ? { repo: event.repo } : {}),
+    question: redactSummary(q.text, 200),
+    status: "open",
+    createdAt: event.timestamp,
+    kind: "question",
   });
-  inFlight.add(p);
+}
+
+/**
+ * Score every question; answer only if every one may be answered, is on, and is confident enough.
+ * Returns the reason to send the agent, or undefined to leave it to the user.
+ */
+async function onQuestions(d: EngineDeps, event: AgentEvent, input: Record<string, unknown>, questions: AgentQuestion[], mayBlock: boolean): Promise<string | undefined> {
+  if (questions.length === 0) return undefined;
+  const redLines = d.store.getSettings()?.redLines ?? [];
+  const engine = d.scoring ?? (d.llm ? new OllamaScoringEngine(d.llm) : undefined);
+  const asked = new Set(alreadyActed(d, event.sessionId, "question").map((r) => r.question));
+  const past = pastAnswers(d.store);
+  const rules = selectActiveRules(d.store.listRules({ activeOnly: true }), event.repo, 8);
+
+  const opened = questions.map((q, i) => {
+    const category = questionCategory(q);
+    const text = redactSummary(q.text, 160);
+    // The agent asking again what Personify just answered goes to the user.
+    if (category === "destructive" || neverAnswerReason(q, redLines) || asked.has(text)) return { q, id: `bh:${event.id}:q${i}` };
+    const { record, on } = open(d, event, input, "question", category, { question: text, options: q.options }, `:q${i}`);
+    const verdict = engine
+      ? track(
+          scoreQuestion(engine, q, category, event.repo, past, rules).then(async (s) => ({
+            ...s,
+            p: await scored(d, record, s.raw, { choice: s.choice, ...(s.evidence ? { evidence: s.evidence } : {}) }),
+          })),
+        )
+      : undefined;
+    return { q, id: record.id, record, on, verdict };
+  });
+
+  const eligible = mayBlock && opened.every((o) => o.on && o.verdict && !o.q.multiSelect);
+  if (eligible) {
+    const verdicts = await within(Promise.all(opened.map((o) => o.verdict!)), d.deadlineMs ?? 3000);
+    if (verdicts && verdicts.every((v, i) => v.p >= opened[i]!.record!.threshold && v.n >= 1)) {
+      const reason = answerReason(name(d), verdicts.map((v, i) => ({ question: opened[i]!.q.text, choice: v.choice, evidence: v.evidence })));
+      for (const o of opened) acted(d, o.id, reason);
+      return reason;
+    }
+  }
+  for (const o of opened) toInbox(d, event, o.id, o.q);
+  return undefined;
+}
+
+// ─── work you'd reject ─────────────────────────────────────────────────
+
+async function onChange(d: EngineDeps, event: AgentEvent, raw: unknown, info: RepoInfo): Promise<HookAction> {
+  const input = isObj(raw) ? raw : {};
+  const tool = event.tool!;
+  const f = features(d, event);
+  const redLines = d.store.getSettings()?.redLines ?? [];
+  // Red lines, credentials and destructive actions are the user's own call, handled elsewhere.
+  if (!changesSomething(tool.name, tool.input) || neverAutoReason(event, permissionType(event), redLines, rawToolInput(raw))) {
+    void shadow(d, event, f);
+    return ALLOW;
+  }
+  const category = objectionCategory(tool.name, tool.input);
+  const what = describeChange(event);
+  const repeated = alreadyActed(d, event.sessionId, "objection").some((r) => r.what === what);
+  const { record, on } = open(d, event, input, "objection", category, { what });
+  const mayAct = on && !repeated; // never the same block twice: if the agent insists, the user sees it
+  const rules = selectActiveRules(d.store.listRules({ activeOnly: true }).filter((r) => r.decisionType === category), event.repo, 8);
+  const result = shadow(d, event, f, undefined, { over: { proposed: what, rules }, force: mayAct });
+  const judged = track(result.then(async (s) => (s ? { p: await scored(d, record, s.pObject, { ruleIds: s.ruleIds }), ruleIds: s.ruleIds } : undefined)));
+  if (!mayAct) return ALLOW;
+
+  const verdict = await within(judged, d.deadlineMs ?? 3000);
+  if (!verdict || verdict.p < record.threshold) return ALLOW;
+  const cited = objectionRules(d.store, category, event.repo, info.root, verdict.ruleIds);
+  if (cited.length === 0) return ALLOW;
+  const reason = objectionReason(name(d), cited);
+  acted(d, record.id, reason);
+  return { action: "deny", reason };
 }
 
 export async function handle(rawEvent: AgentEvent, raw: unknown): Promise<HookAction> {
@@ -116,7 +322,7 @@ export async function handle(rawEvent: AgentEvent, raw: unknown): Promise<HookAc
     if ((event.kind === "pre_tool" || event.kind === "permission_request") && event.tool) {
       const hit = credentialEscalation({ tool: event.tool.name, input: rawToolInput(raw) });
       if (hit) {
-        if (d) shadow(d, event, features(d, event, { redLine: hit.rule }));
+        if (d) void shadow(d, event, features(d, event, { redLine: hit.rule }));
         return {
           action: "escalate",
           question: redactSummary(`Agent wants credential/keychain access via ${event.tool.name} (${hit.rule}). Approve?`, 160),
@@ -133,26 +339,53 @@ export async function handle(rawEvent: AgentEvent, raw: unknown): Promise<HookAc
       }
       case "prompt_submit": {
         labelSession(d.store, event.sessionId, input.prompt);
+        // Bookkeeping must never cost the goal capture.
+        try {
+          labelOnPrompt(d.store, event.sessionId, input.prompt);
+          recordTurnFeedback(d.store, event, input.prompt, info.root);
+        } catch {
+          /* labels are best-effort */
+        }
         captureGoal(d.store, event, input.prompt);
         return ALLOW;
       }
       case "stop": {
-        const stopHookActive = input.stop_hook_active === true;
         const msg = typeof input.last_assistant_message === "string" ? input.last_assistant_message : undefined;
+        try {
+          stampAgentFiles(d.store, event, info.root);
+        } catch {
+          /* capture is best-effort */
+        }
         // A stop that is the agent asking the user something is not a done claim.
-        const isAsk = msg !== undefined && /\?\s*$/.test(msg.trim());
-        const action = isAsk ? ALLOW : doneCheck(d.store, event, stopHookActive, info);
-        shadow(
-          d,
-          event,
-          features(d, event, { stopHookActive, blocked: action.action === "deny", isAsk }),
-          msg === undefined ? undefined : redactSummary(msg, 400),
-        );
-        return action;
+        const isAsk = msg !== undefined && /\?[\s"'`)\]*_]*$/.test(msg.trimEnd());
+        const summary = msg === undefined ? undefined : redactSummary(msg, 400);
+        if (!isAsk) return await onDoneClaim(d, event, input, info, summary);
+        const stopHookActive = input.stop_hook_active === true;
+        void shadow(d, event, features(d, event, { stopHookActive, blocked: false, isAsk }), summary, { score: false });
+        const q = questionFromText(msg!);
+        const reason = await onQuestions(d, event, input, q ? [q] : [], !stopHookActive && event.agent === "claude_code");
+        return reason ? { action: "deny", reason } : ALLOW;
       }
-      case "pre_tool":
-        shadow(d, event, features(d, event));
+      case "pre_tool": {
+        if (event.tool?.name === "AskUserQuestion") {
+          const questions = questionsFromTool(rawToolInput(raw));
+          void shadow(d, event, features(d, event), undefined, { score: false });
+          const reason = await onQuestions(d, event, input, questions, event.agent === "claude_code");
+          return reason ? { action: "deny", reason } : ALLOW;
+        }
+        if (event.tool) return await onChange(d, event, raw, info);
+        void shadow(d, event, features(d, event));
         return ALLOW;
+      }
+      case "post_tool": {
+        if (event.tool?.name === "AskUserQuestion" && !event.toolFailed) labelAskAnswer(d.store, event.sessionId, input.tool_response);
+        // Interrupting a change is the clearest objection there is.
+        if (event.interrupted) {
+          const last = d.store.listBehaviour({ sessionId: event.sessionId, behaviour: "objection" }).filter((r) => r.outcome === "pending").pop();
+          if (last) settle(d.store, last.id, last.auto ? "undone" : "accepted");
+        }
+        return ALLOW;
+      }
       default:
         return ALLOW;
     }

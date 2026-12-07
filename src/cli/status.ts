@@ -4,7 +4,7 @@
  * sample size and labelled early.
  */
 import { existsSync } from "node:fs";
-import { openStore } from "../daemon/store.js";
+import { openSnapshotStore } from "../daemon/store.js";
 import { tildify } from "../ingest/privacy/paths.js";
 import { describeRedLine, withCredentialLine } from "./redlines.js";
 import { DECISION_TYPES, USER_ID } from "./init.js";
@@ -39,7 +39,7 @@ export async function statusLines(env: CliEnv, daemon: DaemonControl = realDaemo
     lines.push("", "  Nothing learned yet. Run `personify init`.");
     return lines;
   }
-  const store = openStore(env.dbPath);
+  const store = openSnapshotStore(env.dbPath);
   try {
     const settings = store.getSettings(USER_ID);
     const rules = store.listRules({ activeOnly: true });

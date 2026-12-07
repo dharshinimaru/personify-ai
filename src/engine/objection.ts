@@ -2,7 +2,7 @@
  * Objection detector: P(user objects) for a single agent action.
  *
  * PRIVACY POSTURE: the raw first prompt of a session exists only in memory. `summarizeGoal`
- * sends at most its first ~1500 chars to Haiku and the one-sentence result is passed through
+ * sends at most its first ~1500 chars to the model on this machine and the one-sentence result is passed through
  * redactSummary before it is embedded in any further prompt. Every other field in an
  * ObjectionInput (proposed, redirections, recentActions, rule text, past rejects) is expected
  * to be already redacted/short; this module truncates again defensively. Nothing here is
@@ -10,7 +10,7 @@
  */
 import type { Decision, DecisionContext, DecisionType, Rule } from "../shared/schema.js";
 import { redactSummary } from "../ingest/decisions.js";
-import { MODELS, parseJsonLoose, type LlmClient } from "./llm.js";
+import { LOCAL_MODEL, parseJsonLoose, type LlmClient } from "./llm.js";
 import { matchRedLine } from "./redLines.js";
 import { actualOutcome } from "./verdict.js";
 
@@ -49,10 +49,12 @@ Respond with ONLY JSON: {"p_object": <number 0..1>, "ruleIds": [<ids of rules th
 
 export class ObjectionDetector {
   private readonly rethrow: boolean;
+  private readonly model: string;
   constructor(
     private readonly llm: LlmClient,
-    opts: { rethrow?: boolean } = {},
+    opts: { rethrow?: boolean; model?: string } = {},
   ) {
+    this.model = opts.model ?? LOCAL_MODEL;
     this.rethrow = opts.rethrow === true;
   }
 
@@ -64,7 +66,7 @@ export class ObjectionDetector {
     let text: string;
     try {
       text = await this.llm.complete({
-        model: MODELS.sonnet,
+        model: this.model,
         system: SYSTEM,
         user: buildPrompt(input, evidence),
         maxTokens: 500,
@@ -185,7 +187,7 @@ export async function summarizeGoal(llm: LlmClient, firstPrompt: string | undefi
   const fallback = (): string => redactSummary(firstPrompt, 200) || "unknown goal";
   try {
     const out = await llm.complete({
-      model: MODELS.haiku,
+      model: LOCAL_MODEL,
       system:
         "Summarize the user's coding-task request as ONE sentence (max 200 characters) stating the goal. Do not include code, secrets, credentials, or file contents. Output only the sentence.",
       user: firstPrompt.slice(0, 1500),

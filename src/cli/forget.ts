@@ -147,6 +147,10 @@ export async function forgetRepo(env: CliEnv, io: Prompter, repo: string, opts: 
     }
 
     db.transaction(() => {
+      const tables = new Set((db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).map((t) => t.name));
+      for (const t of ["behaviour_log", "behaviour_modes", "turn_feedback", "trust_levels"]) {
+        if (tables.has(t)) db.prepare(`DELETE FROM ${t} WHERE repo = ?`).run(repo);
+      }
       db.prepare("DELETE FROM decisions WHERE repo = ?").run(repo);
       const del = db.prepare("DELETE FROM rules WHERE id = ?");
       for (const r of ruleRows) del.run(r.id);

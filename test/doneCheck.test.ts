@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
 import { DoneCheckDetector, maskSecrets, selectActiveRules, type DoneCheckInput } from "../src/engine/doneCheck.js";
-import { MODELS, type LlmClient } from "../src/engine/llm.js";
+import { LOCAL_MODEL, type LlmClient } from "../src/engine/llm.js";
 import type { Rule } from "../src/shared/schema.js";
 
 type CompleteArgs = Parameters<LlmClient["complete"]>[0];
@@ -206,7 +206,7 @@ describe("DoneCheckDetector: prompt contents", () => {
     const { llm, complete } = fakeLlm(OK(0.2));
     await new DoneCheckDetector(llm).score(input(), { rules: [] });
     const args = complete.mock.calls[0]![0];
-    expect(args.model).toBe(MODELS.sonnet);
+    expect(args.model).toBe(LOCAL_MODEL);
     expect(args.system).toContain("OBJECT");
     expect(args.maxTokens).toBe(500);
   });

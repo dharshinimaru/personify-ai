@@ -1,8 +1,8 @@
 /**
  * Tiny LLM seam. Everything in the engine takes an LlmClient so tests can inject a mock.
  *
- * The only real client is the local one (localLlm.ts). The MODELS names are labels that callers pass;
- * the local client ignores them and uses the one configured model. Callers catch errors.
+ * The only real client is the local one (localLlm.ts). Callers pass LOCAL_MODEL as a label; the local
+ * client ignores it and uses the one configured model. Callers catch errors.
  */
 export interface LlmClient {
   /** The model actually answering, when it differs from the `model` callers pass (e.g. a local model). */
@@ -10,7 +10,8 @@ export interface LlmClient {
   complete(args: { model: string; system: string; user: string; maxTokens: number }): Promise<string>;
 }
 
-export const MODELS = { haiku: "claude-haiku-5-5", sonnet: "claude-sonnet-5-5" } as const;
+/** The label product code passes as `model`: whatever model is running on this machine. */
+export const LOCAL_MODEL = "local";
 
 /** Extract JSON from model text: strips ```json fences, takes first balanced {...} or [...]. Never throws. */
 export function parseJsonLoose(text: string): unknown {

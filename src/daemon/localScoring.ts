@@ -8,7 +8,7 @@
  * Any failure throws. The caller treats a throw as "no decision": fail open, the prompt is shown.
  */
 import type { DecisionEngine, EngineInput, RawScore } from "../shared/decision.js";
-import { parseJsonLoose, type LlmClient, MODELS } from "../engine/llm.js";
+import { parseJsonLoose, type LlmClient, LOCAL_MODEL } from "../engine/llm.js";
 
 export interface ScoringEngine {
   /** Reported as engine_version, e.g. "local:qwen3.5:4b". */
@@ -79,7 +79,7 @@ export class OllamaScoringEngine implements ScoringEngine {
   async score(input: EngineInput): Promise<Record<string, RawScore>> {
     const out: Record<string, RawScore> = {};
     for (const name of Object.keys(input.questions)) {
-      const text = await this.llm.complete({ model: MODELS.haiku, system: SYSTEM, user: buildPrompt(name, input), maxTokens: 400 });
+      const text = await this.llm.complete({ model: LOCAL_MODEL, system: SYSTEM, user: buildPrompt(name, input), maxTokens: 400 });
       out[name] = parseAnswer(text, input.questions[name]!);
     }
     return out;

@@ -1,5 +1,5 @@
 /**
- * Rule extraction: clusters Decision records and asks Haiku to generalize them into Rules.
+ * Rule extraction: clusters Decision records and asks the local model to generalize them into Rules.
  *
  * Privacy: the LLM only ever sees redacted Decision fields (type, options, proposed, chosen,
  * signal, repo, stack). Rules point at decisions by id; they never copy them.
@@ -8,7 +8,7 @@ import { createHash } from "node:crypto";
 import type { Decision, DecisionType, Rule, RuleScope, RuleStrength } from "../shared/schema.js";
 import { redactSummary } from "../ingest/decisions.js";
 import { isOwnWorktreeRepo } from "../ingest/claudeTranscripts.js";
-import { MODELS, parseJsonLoose, type LlmClient } from "./llm.js";
+import { LOCAL_MODEL, parseJsonLoose, type LlmClient } from "./llm.js";
 
 const MAX_CLUSTER = 40; // decisions sent per LLM call (most recent)
 const MAX_RULES_PER_CLUSTER = 8;
@@ -261,7 +261,7 @@ async function extractCluster(cluster: Cluster, llm: LlmClient, scannedRepos: Re
   )}`;
   let text: string;
   try {
-    text = await llm.complete({ model: MODELS.haiku, system: SYSTEM, user, maxTokens: 2000 });
+    text = await llm.complete({ model: LOCAL_MODEL, system: SYSTEM, user, maxTokens: 2000 });
   } catch {
     return [];
   }

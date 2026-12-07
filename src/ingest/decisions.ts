@@ -80,7 +80,7 @@ function lastParagraph(tail: string): string {
   return paras[paras.length - 1] ?? tail;
 }
 
-function looksLikeQuestion(text: string): boolean {
+export function looksLikeQuestion(text: string): boolean {
   const tail = tailOf(text);
   if (!tail) return false;
   if (/\?[\s*_`"')\]]*$/.test(tail)) return true;
@@ -95,7 +95,7 @@ function isQuestionBlock(b: Block): boolean {
   return looksLikeQuestion(b.text);
 }
 
-interface AskInfo {
+export interface AskInfo {
   question: string; // raw, in-memory only
   options: string[];
   proposed?: string;
@@ -185,7 +185,7 @@ function orOptions(tail: string): string[] {
   return out.length >= 2 ? out : [];
 }
 
-function askInfoFromText(text: string): AskInfo {
+export function askInfoFromText(text: string): AskInfo {
   const tail = tailOf(text);
   const para = lastParagraph(tail);
   let options = listOptions(tail);
@@ -337,7 +337,7 @@ export function isCorrection(text: string): boolean {
   return CORRECTION_START.test(text) || CORRECTION_ANY.test(text.slice(0, CORRECTION_ANY_WINDOW));
 }
 
-function matchOption(text: string, options: string[]): string | undefined {
+export function matchOption(text: string, options: string[]): string | undefined {
   const t = text.toLowerCase();
   const num = /^\s*(?:option\s*|#)?(\d)\b/.exec(t);
   if (num?.[1]) {

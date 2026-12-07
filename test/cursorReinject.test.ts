@@ -403,7 +403,7 @@ describe("store: migration v1 -> v2", () => {
     upgraded.close();
 
     const check = new Database(path, { readonly: true });
-    expect(check.pragma("user_version", { simple: true })).toBe(3);
+    expect(check.pragma("user_version", { simple: true })).toBe(4);
     const tables = check
       .prepare("SELECT name FROM sqlite_master WHERE type='table'")
       .all() as { name: string }[];

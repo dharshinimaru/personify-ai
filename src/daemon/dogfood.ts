@@ -65,6 +65,11 @@ export interface DogfoodOptions {
    * for each record written. Omit to log nothing.
    */
   permissionLog?: { dir: string; onRecord?: (rec: PermissionRecord) => void };
+  /**
+   * Also guess questions and done claims here. The daemon turns this off: the engine does both
+   * (engine/behaviour), and a second model call per stop would only slow it down.
+   */
+  permissionsOnly?: boolean;
 }
 
 const PENDING_TTL_MS = 30 * 60_000;
@@ -181,6 +186,11 @@ export class Dogfood {
   private handle(event: AgentEvent, p: Record<string, unknown>, _native?: string): void {
     const s = this.session(event.sessionId);
     const mode = p.permission_mode;
+    if (this.o.permissionsOnly && (event.kind === "pre_tool" || (event.kind === "stop" && p.stop_hook_active !== true))) {
+      // The agent stopped without the tool running: the permission was refused. Nothing new to guess.
+      if (event.kind === "stop") this.resolveWhere(s, (x) => x.kind === "permission", () => ({ outcome: "rejected" }), true);
+      return;
+    }
 
     switch (event.kind) {
       case "permission_request": {
@@ -459,7 +469,7 @@ export function loadDogfood(
       prior,
       rules: (type) => store.listRules({ activeOnly: true }).filter((r) => r.decisionType === type).map((r) => r.text),
     });
-    return new Dogfood({ client, user: "local", agent: "agt_claude_code", log: opts.log, permissionLog: { dir, onRecord: opts.onRecord } });
+    return new Dogfood({ client, user: "local", agent: "agt_claude_code", log: opts.log, permissionLog: { dir, onRecord: opts.onRecord }, permissionsOnly: true });
   } catch {
     return null;
   }

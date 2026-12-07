@@ -8,6 +8,7 @@
 import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { pathToFileURL } from "node:url";
+import { auditCommand } from "./audit.js";
 import { autoCommand } from "./auto.js";
 import { modelCommand } from "./localModel.js";
 import { disconnect } from "./disconnect.js";
@@ -32,6 +33,7 @@ const COMMANDS: Record<string, string> = {
   auto: "which permission prompts personify could answer for you; `auto on <type>` / `auto off <type>`",
   replay: "score your newest past permission prompts with the local model (rules from the older 70% only)",
   redlines: "view and change red lines (things personify never decides for you), without re-running init",
+  audit: "count the signals in your history (corrections, done claims, questions, ...); read-only",
   model: "the local model that learns your rules: `model` checks it, `model set <name>` changes it",
   pause: "`pause --repo <path>`: personify answers allow and logs nothing for that repo (or add a .personify-off file)",
   disconnect: "remove personify hooks and stop the daemon (keeps your data)",
@@ -88,6 +90,11 @@ export async function main(argv: string[]): Promise<number> {
     }
     case "replay": {
       const r = await replayCommand(rest, env);
+      print(r.lines);
+      return r.code;
+    }
+    case "audit": {
+      const r = await auditCommand(env);
       print(r.lines);
       return r.code;
     }
