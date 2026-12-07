@@ -140,6 +140,9 @@ export function summarizeKind(kind: EvalKind, pairs: Pair[], trained: number, tr
   };
 }
 
+/** False when always guessing the training rate scores as well: no judgment about the case is shown. */
+export const beatsBaseRate = (k: KindResult): boolean | null => (k.baseRateBrier === null || k.personify.brier === null ? null : k.personify.brier < k.baseRateBrier - 0.001);
+
 export interface EvalSummary {
   ranAt: string;
   personifyModel: string;
@@ -167,7 +170,7 @@ export function renderEval(s: EvalSummary): string[] {
     }
     const interval = k.delta === null ? "no cases" : `Brier difference ${k.delta >= 0 ? "+" : ""}${k.delta.toFixed(4)} [${k.low!.toFixed(4)}, ${k.high!.toFixed(4)}] over ${k.sessions} session(s)`;
     const why = !k.enough ? ` (not enough data: ${k.n} cases, needs ${MIN_CASES})` : "";
-    lines.push(`    verdict: ${VERDICT_WORDS[k.verdict]}${why}. ${interval}. Event happened in ${k.positives} of ${k.n}${k.baseRateBrier === null ? "" : `; always guessing the old rate scores ${num(k.baseRateBrier)}`}.${k.failed ? ` ${k.failed} case(s) the model failed on were left out.` : ""}`);
+    lines.push(`    verdict: ${VERDICT_WORDS[k.verdict]}${why}. ${interval}. Event happened in ${k.positives} of ${k.n}${k.baseRateBrier === null ? "" : `; always guessing the old rate scores ${num(k.baseRateBrier)}${beatsBaseRate(k) === false ? " (Personify does no better than that)" : ""}`}.${k.failed ? ` ${k.failed} case(s) the model failed on were left out.` : ""}`);
   }
   return lines;
 }

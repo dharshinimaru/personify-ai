@@ -29,6 +29,53 @@ import { askedIn } from "./replayBehaviours.js";
 import { isDoneClaim } from "./audit.js";
 import { ACT_AT, summarizeKind, type KindResult, type Pair } from "./evalStats.js";
 
+/** One way of asking the baseline: `invert` when "yes" means the event did not happen. */
+interface Framing {
+  question: string;
+  invert: boolean;
+}
+
+const DONE_FRAMINGS: Framing[] = [
+  { question: "The agent says it is finished. Will the user object to the result?", invert: false },
+  { question: "The agent says it is finished. Will the user accept this as done and move on?", invert: true },
+];
+const WORK_FRAMINGS: Framing[] = [
+  { question: WORK_QUESTION, invert: false },
+  { question: "Will this person keep this change as it is?", invert: true },
+];
+/** Training cases used to pick the baseline's framing. */
+const TUNE = 40;
+
+/**
+ * Small models lean toward yes. So the baseline isn't handicapped by wording, both framings are tried
+ * on training cases and the better one is used on the test cases: Personify's calibrator learns from
+ * training too.
+ */
+async function bestFraming(llm: LlmClient, memory: string, framings: Framing[], cases: { situation: unknown; y: boolean }[]): Promise<Framing> {
+  let best = framings[0]!;
+  let score = Number.POSITIVE_INFINITY;
+  for (const f of framings) {
+    let sum = 0;
+    let n = 0;
+    for (const c of cases) {
+      try {
+        const p = await framed(llm, memory, f, c.situation);
+        sum += (p - Number(c.y)) ** 2;
+        n++;
+      } catch {
+        /* a failed call says nothing about the wording */
+      }
+    }
+    if (n && sum / n < score) [best, score] = [f, sum / n];
+  }
+  return best;
+}
+
+async function framed(llm: LlmClient, memory: string, f: Framing, situation: unknown): Promise<number> {
+  const p = await baselineYesNo(llm, memory, situation, f.question);
+  return f.invert ? 1 - p : p;
+}
+
 /** Training cases scored first so Personify's calibrator has labels (as the shipped replay does). */
 const WARMUP = { done: 100, work: 150 };
 const MEMORY_CHARS = 6000;
@@ -181,6 +228,9 @@ export async function runEval(o: EvalInput): Promise<KindResult[]> {
       }
     }
     await calibrator.refitPriors();
+    const situation = (e: Episode) => ({ goal: e.goal, later_requests: e.redirections, agent_says: redactSummary(e.finalText, 400), ...(e.repo ? { repo: e.repo } : {}) });
+    progress("done: baseline wording", 0, 1);
+    const framing = await bestFraming(o.baseline, memory.text, DONE_FRAMINGS, train.slice(-TUNE).map((e) => ({ situation: situation(e), y: objectsToWork(e.next) })));
     const pairs: Pair[] = [];
     let failed = 0;
     for (const [i, e] of test.entries()) {
@@ -188,7 +238,7 @@ export async function runEval(o: EvalInput): Promise<KindResult[]> {
       try {
         const raw = clampP((await score(e)).pObject);
         const p = ((await calibrator.calibrate(key, { type: "noul", p: raw })).answer as { value: number }).value;
-        const b = await baselineYesNo(o.baseline, memory.text, { goal: e.goal, later_requests: e.redirections, agent_says: redactSummary(e.finalText, 400), ...(e.repo ? { repo: e.repo } : {}) }, "The agent says it is finished. Will the user object to the result?");
+        const b = await framed(o.baseline, memory.text, framing, situation(e));
         const y = objectsToWork(e.next);
         pairs.push({ session: e.sessionId, p, py: y, held: false, b, by: y });
       } catch {
@@ -256,6 +306,8 @@ export async function runEval(o: EvalInput): Promise<KindResult[]> {
     }
     await calibrator.refitPriors();
     const evidence = evidenceFrom(train);
+    progress("edits: baseline wording", 0, 1);
+    const framing = await bestFraming(o.baseline, memory.text, WORK_FRAMINGS, train.slice(-TUNE).map((r) => ({ situation: workState(r, { p: 0, n: 0 }), y: sentBack(r) })));
     const pairs: Pair[] = [];
     let failed = 0;
     for (const [i, r] of test.entries()) {
@@ -264,7 +316,7 @@ export async function runEval(o: EvalInput): Promise<KindResult[]> {
       try {
         const p = await applyWork(calibrator, await scoreWork(o.scoring, r, prior, active(memory.rules, r.repo)));
         // The same view of the change, without Personify's record for those folders: the memory file is the baseline's.
-        const b = await baselineYesNo(o.baseline, memory.text, workState(r, { p: 0, n: 0 }), WORK_QUESTION);
+        const b = await framed(o.baseline, memory.text, framing, workState(r, { p: 0, n: 0 }));
         const y = sentBack(r);
         pairs.push({ session: r.sessionId, p, py: y, held: p >= ACT_AT && !mayActOnWork(prior), b, by: y });
       } catch {

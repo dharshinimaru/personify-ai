@@ -129,6 +129,9 @@ When Personify is unsure, it asks. When its daemon or model is down, hooks step 
 | `personify name <name>` | What it calls you in messages to the agent (default "the user") |
 | `personify audit` | Count the signals in your history (read-only) |
 | `personify replay` | Score your recent past prompts and turns with the local model; `--dry-run` writes nothing |
+| `personify quiz` | Ten quick cases for a head start. Quiz answers count less than live ones, and never toward ready |
+| `personify import-reviews --repo <owner/name>` | Learn from your pull request reviews (read-only, through your `gh` login; asks first) |
+| `personify eval` | Personify against an agent with a notes file, on your newest 30% of decisions (read-only, local) |
 | `personify model` | Check the local model; `model set <name>` to change it |
 | `personify pause --repo <path>` | Ignore one repo (or add a `.personify-off` file to it) |
 | `personify disconnect` | Remove hooks and stop the daemon (keeps your data) |
