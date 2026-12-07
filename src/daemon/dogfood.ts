@@ -433,7 +433,7 @@ export class Dogfood {
         const a = r?.answers?.approve as { value?: unknown } | undefined;
         if (!r || typeof a?.value !== "number" || typeof r.threshold !== "number") return;
         const record: PermissionRecord = {
-          ts, type: p.type!, tool: p.tool!.slice(0, 64), ...(p.what ? { what: p.what } : {}), p: a.value, threshold: r.threshold,
+          ts, type: p.type!, tool: p.tool!.slice(0, 64), ...(p.what ? { what: p.what } : {}), p: a.value, threshold: r.threshold, ...((r as { held?: boolean }).held ? { held: true } : {}),
           outcome: outcome as PermissionOutcome, live: p.live === true, ...(p.auto ? { auto: true } : {}), ...(p.mode ? { mode: p.mode } : {}), ...(p.repo ? { repo: p.repo } : {}),
         };
         appendRecord(lg.dir, record);

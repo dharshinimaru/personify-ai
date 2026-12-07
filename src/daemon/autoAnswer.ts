@@ -20,6 +20,7 @@ import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, writeFi
 import { dirname, join } from "node:path";
 import type { AgentEvent, AutonomySetting, DecisionType, RedLine } from "../shared/schema.js";
 import { classify } from "../ingest/decisions.js";
+import { ece } from "../core/calibration/metrics.js";
 import { credentialEscalation } from "../engine/gate.js";
 import { neverAnswerReason, questionsFromTool } from "../engine/behaviour/questionGuard.js";
 
@@ -50,6 +51,9 @@ export type Gates = { [K in keyof typeof PROMOTION]: number };
  */
 export const TRUSTED_GATES: Gates = { ...PROMOTION, minLabelled: 25, minWouldAct: 10, minLive: 5 };
 
+/** "90% sure" has to mean right 9 times in 10: calibration error over the window must be under this. */
+export const MAX_ECE = 0.05;
+
 /** Types that can never be switched to auto. */
 export const NEVER_AUTO: ReadonlySet<DecisionType> = new Set<DecisionType>(["destructive"]);
 
@@ -63,6 +67,8 @@ export interface PermissionRecord {
   what?: string;
   p: number;
   threshold: number;
+  /** It would not act here whatever `p` says: too little history for the action, or you refuse it. */
+  held?: boolean;
   outcome: PermissionOutcome;
   /** true = live decision (the type was on auto); false = shadow. */
   live: boolean;
@@ -89,6 +95,9 @@ export const SELF_APPROVING_MODES: ReadonlySet<string> = new Set(["auto", "bypas
 export function isUserDecision(r: Pick<PermissionRecord, "mode">): boolean {
   return typeof r.mode === "string" && r.mode !== "" && !SELF_APPROVING_MODES.has(r.mode);
 }
+
+/** Cases where it would have answered. */
+export const wouldAnswer = (r: Pick<PermissionRecord, "p" | "threshold" | "held">): boolean => r.p >= r.threshold && !r.held;
 
 // ─── classification and guards ─────────────────────────────────────────
 
@@ -193,15 +202,23 @@ export interface TypeStatus {
   autoUndone: number;
   /** Shadow records from live prompts (not replayed history). */
   liveShadow: number;
+  /** Calibration error over the same window; null with no records. */
+  ece: number | null;
 }
 
-export function promotionStatus(records: PermissionRecord[], type: DecisionType, gates: Gates = PROMOTION): TypeStatus {
+export function promotionStatus(
+  records: PermissionRecord[],
+  type: DecisionType,
+  gates: Gates = PROMOTION,
+  /** false = the caller applies its own calibration rule (the behaviours do). */
+  checkCalibration = true,
+): TypeStatus {
   const all = records.filter((r) => r.type === type);
   // Shadow records only: live ones were shaped by the auto answer itself. An undone auto answer
   // still counts as a miss so a type that was paused must earn READY again.
   const shadow = all.filter((r) => !r.live).slice(-gates.window);
   const undone = all.filter((r) => r.auto && r.outcome !== "accepted");
-  const wa = shadow.filter((r) => r.p >= r.threshold);
+  const wa = shadow.filter(wouldAnswer);
   const right = wa.filter((r) => r.outcome === "accepted").length;
   const precision = wa.length ? right / wa.length : null;
   const lastUndo = undone.length ? undone[undone.length - 1]!.ts : null;
@@ -210,7 +227,7 @@ export function promotionStatus(records: PermissionRecord[], type: DecisionType,
   // Live = a prompt the user answered. Records from self-approving modes, or from before the mode
   // was logged, can't be told apart from Claude Code approving on its own, so they don't count.
   const live = all.filter((r) => !r.live && r.source !== "replay" && isUserDecision(r));
-  const liveMisses = live.filter((r) => r.p >= r.threshold && r.outcome !== "accepted").length;
+  const liveMisses = live.filter((r) => wouldAnswer(r) && r.outcome !== "accepted").length;
   const missing: string[] = [];
   if (NEVER_AUTO.has(type)) missing.push("this type always asks you");
   if (shadow.length < gates.minLabelled) missing.push(`${gates.minLabelled - shadow.length} more answered prompts`);
@@ -220,8 +237,13 @@ export function promotionStatus(records: PermissionRecord[], type: DecisionType,
   if (lastUndo !== null && tail.length < gates.cleanTail) missing.push(`${gates.cleanTail - tail.length} clean cases since you last undid an answer`);
   if (live.length < gates.minLive) missing.push(`${gates.minLive - live.length} more live prompts (replayed history alone is not enough)`);
   else if (liveMisses > 0) missing.push(`${liveMisses} live miss${liveMisses === 1 ? "" : "es"}`);
+  const error = ece(shadow.map((r) => r.p), shadow.map((r) => (r.outcome === "accepted" ? 1 : 0)));
+  // Judged once there is a full sample: below it the number is noise, and the type isn't ready anyway.
+  if (checkCalibration && shadow.length >= gates.minLabelled && error !== null && error >= MAX_ECE) {
+    missing.push(`calibration error ${error.toFixed(3)} (needs under ${MAX_ECE})`);
+  }
   return {
-    type, labelled: shadow.length, wouldAct: wa.length, rightWhenActing: right, precision, recentMisses,
+    type, ece: error, labelled: shadow.length, wouldAct: wa.length, rightWhenActing: right, precision, recentMisses,
     ready: missing.length === 0, missing, autoUndone: undone.length, liveShadow: live.length,
   };
 }

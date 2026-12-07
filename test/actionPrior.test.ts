@@ -284,10 +284,8 @@ describe("replay with the prior", () => {
     const dir = tmp();
     await replayHistory({ store, dir, engine: fixed(0.5).engine });
     const first = readRecords(dir)[0]!;
-    const expected = new ActionPrior();
-    seed(expected, "Bash:git status", 0, 28);
-    expect(first.p).toBeCloseTo(expected.blend("Bash:git status", 0.5), 6); // 28 rejections, none of the later accepts
-    expect(first.p).toBeLessThan(0.15);
+    expect(first.p).toBeLessThan(0.15); // 28 rejections, none of the later accepts
+    expect(first.held).toBe(true); // and an action you refuse is never acted on
     store.close();
   });
 
@@ -296,16 +294,17 @@ describe("replay with the prior", () => {
     const dir = tmp();
     await replayHistory({ store, dir, engine: fixed(0.5).engine });
     const recs = readRecords(dir);
-    expect(recs[0]!.p).toBeCloseTo(0.5, 6); // no history yet for this action
-    expect(recs[1]!.p).toBeLessThan(0.5); // one rejection seen
+    expect(recs[0]!.held).toBe(true); // no history yet for this action, whatever the calibrated number says
+    expect(recs[1]!.held).toBe(true); // one rejection seen
+    expect(recs[1]!.p).toBeLessThan(recs[0]!.p);
     store.close();
   });
 
   it("prior:false is the model alone", async () => {
-    const store = seeded((i) => dec(i, "Bash: git status", i < 28 ? "reject" : "accept"));
+    const store = seeded((i) => dec(i, "Bash: git status", "accept"));
     const dir = tmp();
     await replayHistory({ store, dir, engine: fixed(0.5).engine, prior: false });
-    expect(readRecords(dir)[0]!.p).toBeCloseTo(0.5, 6);
+    expect(readRecords(dir)[0]!.held).toBeUndefined(); // no prior, so nothing is held back for lack of it
     store.close();
   });
 
@@ -350,7 +349,7 @@ describe("replay with the prior", () => {
     expect(text).toContain("nothing was written");
     expect(text).toContain("Model alone:");
     expect(text).toContain("Model blended with your history");
-    expect(f.calls).toBe(12); // 12 prompts, scored once even though they were evaluated twice
+    expect(f.calls).toBe(40); // 12 prompts, scored once even though they were evaluated twice
     expect(readRecords(env.personifyDir)).toHaveLength(0);
   });
 

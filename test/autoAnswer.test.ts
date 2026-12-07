@@ -44,11 +44,11 @@ afterEach(() => {
 let clock = Date.parse("2026-11-01T00:00:00Z");
 function rec(over: Partial<PermissionRecord> = {}): PermissionRecord {
   clock += 1000;
-  return { ts: new Date(clock).toISOString(), type: "ask_or_proceed", tool: "Bash", p: 0.95, threshold: 0.9, outcome: "accepted", live: false, mode: "default", ...over };
+  return { ts: new Date(clock).toISOString(), type: "ask_or_proceed", tool: "Bash", p: 0.97, threshold: 0.9, outcome: "accepted", live: false, mode: "default", ...over };
 }
 /** n shadow records: `act` of them would-act and accepted, the rest below threshold. */
 function history(n: number, act: number, type: DecisionType = "ask_or_proceed"): PermissionRecord[] {
-  return Array.from({ length: n }, (_, i) => rec({ type, p: i < n - act ? 0.5 : 0.95, outcome: i % 3 === 0 && i < n - act ? "rejected" : "accepted" }));
+  return Array.from({ length: n }, (_, i) => rec({ type, p: i < n - act ? 0.5 : 0.97, outcome: i % 2 === 0 && i < n - act ? "rejected" : "accepted" }));
 }
 
 const ev = (native: string, payload: Record<string, unknown>) => {

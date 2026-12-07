@@ -16,7 +16,7 @@ import { LocalDecider } from "../daemon/localDecider.js";
 import { ActionPrior, isPermissionDecision, priorFromDecisions } from "../daemon/actionPrior.js";
 import type { ScoringEngine } from "../daemon/localScoring.js";
 import { OllamaScoringEngine } from "../daemon/localScoring.js";
-import { appendRecord, blockedOnlyByLive, PROMOTION, promotionStatus, readRecords, TYPE_LABEL, type PermissionRecord, type TypeStatus } from "../daemon/autoAnswer.js";
+import { appendRecord, blockedOnlyByLive, PROMOTION, promotionStatus, readRecords, TYPE_LABEL, wouldAnswer, type PermissionRecord, type TypeStatus } from "../daemon/autoAnswer.js";
 import type { Store } from "../daemon/store.js";
 import type { Decision, DecisionType } from "../shared/schema.js";
 import { createLocalLlm, resolveLocalLlmConfig } from "../engine/localLlm.js";
@@ -27,6 +27,11 @@ import { metricsFor, type TypeMetrics } from "./replayMetrics.js";
 export const SOURCE_SHARE = 0.7;
 export const MIN_PERMISSION_DECISIONS = 10;
 export const DEFAULT_LIMIT = 200;
+/**
+ * The newest answers of the older share, scored first (and not counted) so the calibrator has labels
+ * before the first replayed prompt. Without them it starts empty and reads easy approvals as doubtful.
+ */
+export const WARMUP = 150;
 const MAX_CONSECUTIVE_FAILURES = 3;
 
 export type ReplayStatus = "ok" | "too_few" | "already_replayed" | "engine_failed";
@@ -124,8 +129,10 @@ export async function replayHistory(o: ReplayOptions): Promise<ReplayResult> {
   const targets = newest.slice(-(o.limit ?? DEFAULT_LIMIT));
 
   let clock = Date.parse(targets[0]?.timestamp ?? "") || Date.now();
-  // History before the replayed share only; each replayed answer is added after its own prediction.
-  const prior = o.prior === false ? undefined : priorFromDecisions(source, new ActionPrior());
+  const warmup = source.slice(-WARMUP);
+  clock = Date.parse(warmup[0]?.timestamp ?? "") || clock;
+  // History before the first scored prompt only; each scored answer is added after its own prediction.
+  const prior = o.prior === false ? undefined : priorFromDecisions(source.slice(0, source.length - warmup.length), new ActionPrior());
   const decider = new LocalDecider({
     engine: o.engine,
     store: o.dryRun ? memoryCalibration() : o.store,
@@ -139,8 +146,11 @@ export async function replayHistory(o: ReplayOptions): Promise<ReplayResult> {
   const reasons: string[] = [];
   let consecutive = 0;
   let status: ReplayStatus = "ok";
-  for (const [i, d] of targets.entries()) {
-    o.onProgress?.(i, targets.length);
+  const scored = [...warmup, ...targets];
+  for (const [i, d] of scored.entries()) {
+    o.onProgress?.(i, scored.length);
+    const measured = i >= warmup.length;
+    if (i === warmup.length) await decider.refit();
     const t = Date.parse(d.timestamp);
     if (Number.isFinite(t)) clock = Math.max(clock, t);
     try {
@@ -156,12 +166,15 @@ export async function replayHistory(o: ReplayOptions): Promise<ReplayResult> {
         what: d.proposed ?? "",
         p: answer.value,
         threshold: res.threshold,
+        ...(res.held ? { held: true } : {}),
         outcome: accepted ? "accepted" : "rejected",
         live: false,
         source: "replay",
       };
-      if (!o.dryRun) appendRecord(o.dir, rec);
-      written.push(rec);
+      if (measured) {
+        if (!o.dryRun) appendRecord(o.dir, rec);
+        written.push(rec);
+      }
       consecutive = 0;
     } catch (e) {
       failed++;
@@ -173,18 +186,18 @@ export async function replayHistory(o: ReplayOptions): Promise<ReplayResult> {
       }
     }
   }
-  o.onProgress?.(targets.length, targets.length);
+  o.onProgress?.(scored.length, scored.length);
   const types = [...new Set(written.map((r) => r.type))].sort().map((t) => promotionStatus(written, t));
   const summary = emptySummary();
   summary.labelled = written.length;
   for (const r of written) {
-    if (r.p < r.threshold) continue;
+    if (!wouldAnswer(r)) continue;
     summary.wouldAct++;
     if (r.outcome === "accepted") summary.rightWhenActing++;
     else summary.wrongActs.push({ what: r.what ?? "", p: r.p });
   }
   const metrics = types.map((t) =>
-    metricsFor(`permission:${t.type}`, "permission", written.filter((r) => r.type === t.type).map((r) => ({ p: r.p, threshold: r.threshold, y: r.outcome === "accepted" }))),
+    metricsFor(`permission:${t.type}`, "permission", written.filter((r) => r.type === t.type).map((r) => ({ p: r.p, threshold: r.threshold, ...(r.held ? { held: true } : {}), y: r.outcome === "accepted" }))),
   );
   return { status, found: all.length, sourceCount: source.length, replayed: written.length, failed, failureReasons: reasons, rulesUsed: rules.length, types, summary, signals, metrics, errors: written.map((r) => (r.p - (r.outcome === "accepted" ? 1 : 0)) ** 2) };
 }

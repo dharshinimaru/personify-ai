@@ -21,7 +21,7 @@ import { classify } from "../ingest/decisions.js";
 import { NEVER_AUTO, SELF_APPROVING_MODES } from "./autoAnswer.js";
 import { actionKey, type ActionPrior } from "./actionPrior.js";
 import type { Store } from "./store.js";
-import type { ScoringEngine } from "./localScoring.js";
+import { P_MAX, type ScoringEngine } from "./localScoring.js";
 import type { DogfoodClient } from "./dogfood.js";
 
 const MAX_REMEMBERED = 500;
@@ -66,6 +66,9 @@ export function typeOfState(state: Record<string, unknown>): DecisionType {
   return classify(`${tool}: ${cmd}`);
 }
 
+/** `held`: whatever the probability says, there is no basis to act on this action (ActionPrior.mayAct). */
+export type LocalDecideResponse = DecideResponse & { held?: boolean };
+
 export class LocalDecider implements DogfoodClient {
   readonly calibrator: HierarchicalCalibrator;
   private readonly remembered = new Map<string, Remembered>();
@@ -84,9 +87,16 @@ export class LocalDecider implements DogfoodClient {
     const pts = this.o.store.listCalibrationPoints();
     const ordered = pts.map((p, i) => ({ p, i })).sort((a, b) => a.p.timestamp.localeCompare(b.p.timestamp) || a.i - b.i);
     for (const { p } of ordered) await this.calibrator.observe(LOCAL_KEY, { type: "noul", p: p.rawConfidence }, p.correct);
+    await this.calibrator.refitPriors();
   }
 
-  async decide(req: DecideRequest, opts?: { timeoutMs?: number }): Promise<DecideResponse> {
+  /** Fits the pooled map on every label seen so far (after a warm-up; also done at each start). */
+  async refit(): Promise<void> {
+    await this.ready;
+    await this.calibrator.refitPriors();
+  }
+
+  async decide(req: DecideRequest, opts?: { timeoutMs?: number }): Promise<LocalDecideResponse> {
     const started = Date.now();
     await this.ready;
     validateQuestions(req.questions);
@@ -124,16 +134,21 @@ export class LocalDecider implements DogfoodClient {
 
     const answers: DecideResponse["answers"] = {};
     let conf = 1;
+    let own = 1;
     for (const [name, r] of Object.entries(raw)) {
       const { answer } = await this.calibrator.calibrate({ ...LOCAL_KEY, question_type: r.type }, r);
+      // A fitted map can say 1.0; nothing is ever certain.
+      if (r.type === "noul") (answer as { value: number }).value = Math.min(P_MAX, (answer as { value: number }).value);
       answers[name] = answer;
       conf = Math.min(conf, "confidence" in answer ? answer.confidence : answer.value);
+      if (r.type === "noul") own = Math.min(own, r.p);
     }
 
     const threshold = DIAL_THRESHOLDS[this.o.dial?.() ?? "medium"];
+    const held = !!this.o.prior && !this.o.prior.mayAct(key, own, threshold);
     const shadow = req.shadow === true;
     const urgent = req.state.urgent === true;
-    const action: DecideResponse["action"] = shadow ? "ask" : conf >= threshold ? "act" : urgent ? "interrupt" : "ask";
+    const action: DecideResponse["action"] = shadow ? "ask" : conf >= threshold && !held ? "act" : urgent ? "interrupt" : "ask";
 
     const id = `dec_local_${ulid(this.now().getTime())}`;
     const mode = typeof req.state.permission_mode === "string" ? req.state.permission_mode : "";
@@ -150,6 +165,7 @@ export class LocalDecider implements DogfoodClient {
       latency_ms: Date.now() - started,
       engine_version: version.startsWith("local:") ? version : `local:${version}`,
       shadow,
+      ...(held ? { held: true } : {}),
     };
   }
 

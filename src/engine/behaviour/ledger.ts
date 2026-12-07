@@ -8,12 +8,12 @@
 import type { BehaviourKind, BehaviourOutcome, BehaviourRecord, DecisionType } from "../../shared/schema.js";
 import type { CalibrationKey } from "../../shared/decision.js";
 import { brier, ece, HierarchicalCalibrator } from "../../core/calibration/index.js";
-import { promotionStatus, PROMOTION, type PermissionRecord, type TypeStatus } from "../../daemon/autoAnswer.js";
+import { MAX_ECE, promotionStatus, PROMOTION, type PermissionRecord, type TypeStatus } from "../../daemon/autoAnswer.js";
 import { gatesFor, trustLevel } from "../../daemon/trust.js";
 import type { Store } from "../../daemon/store.js";
 import { behaviourKey, parseBehaviourKey } from "./keys.js";
 
-export const MAX_ECE = 0.05;
+export { MAX_ECE };
 /** Labels the calibrator learns from (newest). */
 const CALIBRATION_WINDOW = 300;
 const DEFAULT_THRESHOLD = 0.9;
@@ -74,7 +74,7 @@ const asPermission = (r: BehaviourRecord): PermissionRecord => ({
 export function statusFromRecords(name: string, records: BehaviourRecord[], level: "auto" | "ask" | "always_me" = "ask"): BehaviourStatus {
   const { category } = parseBehaviourKey(name)!;
   const labelled = records.filter((r) => isLabelled(r) && r.p !== undefined);
-  const s = promotionStatus(labelled.map(asPermission), category, gatesFor(level));
+  const s = promotionStatus(labelled.map(asPermission), category, gatesFor(level), false);
   const window = labelled.filter((r) => !r.live).slice(-PROMOTION.window);
   const ps = window.map((r) => r.p!);
   const ys = window.map((r) => (r.outcome === "accepted" ? 1 : 0));

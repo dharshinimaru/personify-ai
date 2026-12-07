@@ -15,7 +15,7 @@ import { trustLevel } from "../daemon/trust.js";
 import { behaviourStateLines } from "./behaviourLines.js";
 import { resolveLocalLlmConfig } from "../engine/localLlm.js";
 import { startsAtLogin } from "./loginItem.js";
-import { NEVER_AUTO, TYPE_LABEL, PROMOTION, allStatuses, promotionStatus, readRecords, readyLine, type TypeStatus } from "../daemon/autoAnswer.js";
+import { autoName, MAX_ECE, NEVER_AUTO, TYPE_LABEL, PROMOTION, allStatuses, promotionStatus, readRecords, readyLine, type TypeStatus } from "../daemon/autoAnswer.js";
 
 /** Progress toward promotion for a type still in shadow: live prompts, labelled records, precision so far. */
 export function progressLine(s: TypeStatus): string {
@@ -67,6 +67,15 @@ export async function statusLines(env: CliEnv, daemon: DaemonControl = realDaemo
       lines.push(`    ${(TYPE_LABEL[type] ?? type).padEnd(29)} ${mode.padEnd(8)} ${String(n).padStart(4)} decisions${extra}`);
       if (!a || a.mode === "shadow") {
         lines.push(`      ${NEVER_AUTO.has(type) ? "never promoted: always asks you" : `toward promotion: ${progressLine(promotionStatus(records, type))}`}`);
+      }
+    }
+
+    for (const type of DECISION_TYPES) {
+      if (autonomy.get(type)?.mode !== "auto") continue;
+      const s = promotionStatus(records, type);
+      if (s.ece !== null && s.labelled >= PROMOTION.minLabelled && s.ece >= MAX_ECE) {
+        lines.push(`    Warning: ${TYPE_LABEL[type]} is on, but how sure it says it is has drifted from how often it is right (calibration error ${s.ece.toFixed(3)}, needs under ${MAX_ECE}).`);
+        lines.push(`             It stays on. To go back to asking you: personify auto off ${autoName(type)}`);
       }
     }
 

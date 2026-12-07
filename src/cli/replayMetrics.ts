@@ -1,10 +1,11 @@
 /** The numbers every replayed type reports. `y` is whether acting would have been right. */
-import { brier, ece } from "../core/calibration/metrics.js";
+import { brier, ece, reliabilityBins, type Bin } from "../core/calibration/metrics.js";
 
 export interface Judged {
   /** Calibrated probability that acting is right; undefined = never scored (always left to the user). */
   p?: number;
   threshold: number;
+  held?: boolean;
   y: boolean;
 }
 
@@ -22,13 +23,14 @@ export interface TypeMetrics {
   ece: number | null;
   /** Share the top choice was right, ignoring the threshold (questions). */
   top1?: number | null;
+  bins: Bin[];
 }
 
 export type Kind = "permission" | "done" | "objection" | "question";
 
 export function metricsFor(name: string, kind: Kind, items: Judged[]): TypeMetrics {
   const scored = items.filter((i): i is Judged & { p: number } => i.p !== undefined);
-  const acts = scored.filter((i) => i.p >= i.threshold);
+  const acts = scored.filter((i) => i.p >= i.threshold && !i.held);
   const right = acts.filter((i) => i.y).length;
   const ps = scored.map((i) => i.p);
   const ys = scored.map((i) => (i.y ? 1 : 0));
@@ -45,6 +47,7 @@ export function metricsFor(name: string, kind: Kind, items: Judged[]): TypeMetri
     objections,
     brier: brier(ps, ys),
     ece: ece(ps, ys),
+    bins: reliabilityBins(ps, ys),
     // For a question, y is "the top choice was theirs".
     ...(kind === "question" ? { top1: scored.length ? ys.reduce<number>((a, b) => a + b, 0) / scored.length : null } : {}),
   };
@@ -63,4 +66,12 @@ export function renderMetrics(metrics: TypeMetrics[]): string[] {
     );
   }
   return lines;
+}
+
+/** Reliability table: for each confidence range, how often it was actually right. */
+export function renderBins(metrics: TypeMetrics[]): string[] {
+  return metrics.flatMap((m) => [
+    `    ${m.name}: said / was yes`,
+    ...m.bins.map((b) => `      ${b.from.toFixed(1)}-${(b.from + 0.1).toFixed(1)}  n ${String(b.n).padStart(4)}   said ${b.meanP.toFixed(3)}   was ${b.yes.toFixed(3)}`),
+  ]);
 }

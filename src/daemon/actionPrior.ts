@@ -28,6 +28,9 @@ import { P_MAX, P_MIN } from "./localScoring.js";
 /** Pseudo-count: history and model weigh the same at this many labelled cases. */
 export const PRIOR_K = 4;
 
+/** Own approvals of one action before a calibrated score alone may act on it. */
+export const MIN_APPROVALS = 2;
+
 /** Tools whose input is a shell command. Every other tool is keyed by its name alone. */
 const COMMAND_TOOL = /^(bash|shell|exec|terminal|run_terminal_cmd)$/i;
 /** Anything that chains, pipes, redirects or substitutes: the first words no longer describe the command. */
@@ -112,6 +115,17 @@ export class ActionPrior {
     const pHist = (approved + 1) / (n + 2);
     const w = n / (n + PRIOR_K);
     return Math.min(P_MAX, Math.max(P_MIN, w * pHist + (1 - w) * pModel));
+  }
+
+  /**
+   * May a confident score act on this action? The calibrated number says how often prompts like this
+   * are approved overall, and most are: that alone must not wave through an action never seen, or one
+   * the user refuses. `own` is the score before calibration.
+   */
+  mayAct(key: string | null, own: number, threshold: number): boolean {
+    const { approved, rejected, n } = this.stats(key);
+    if (rejected > 0 && approved / n < threshold) return false;
+    return own >= threshold || approved >= MIN_APPROVALS;
   }
 
   get size(): number {

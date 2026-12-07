@@ -93,7 +93,8 @@ describe("replay: records and order", () => {
     const { e, seen } = engine();
     const r = await replayHistory({ store, dir, engine: e });
     expect(r).toMatchObject({ status: "ok", found: 40, sourceCount: 28, replayed: 12, failed: 0 });
-    expect(seen.map((s) => s.command)).toEqual(Array.from({ length: 12 }, (_, k) => `ls dir${28 + k}`));
+    // the older share is scored first (to calibrate), then the newest 30%, all in time order
+    expect(seen.map((s) => s.command)).toEqual(Array.from({ length: 40 }, (_, k) => `ls dir${k}`));
     const recs = readRecords(dir);
     expect(recs).toHaveLength(12);
     expect(recs.every((x) => x.source === "replay" && !x.live && x.outcome === "accepted" && x.tool === "Bash")).toBe(true);
@@ -101,18 +102,17 @@ describe("replay: records and order", () => {
     expect(ts).toEqual([...ts].sort());
     // calibration points were written in the same order, stamped with the historical times
     const pts = store.listCalibrationPoints().map((p) => p.timestamp);
-    expect(pts).toEqual(ts);
-    expect(new Date(pts[0]!).getTime()).toBe(T0 + 28 * 3_600_000);
+    expect(pts.slice(28)).toEqual(ts);
+    expect(new Date(pts[0]!).getTime()).toBe(T0);
     store.close();
   });
 
-  it("calibration only sees earlier outcomes: the first prediction is uncalibrated", async () => {
+  it("calibration only sees earlier outcomes: older answers calibrate the first replayed prompt", async () => {
     const store = seeded();
     const dir = tmp();
     await replayHistory({ store, dir, engine: engine(0.6).e });
     const recs = readRecords(dir);
-    expect(recs[0]!.p).toBeCloseTo(0.6, 5); // no outcome had been seen yet
-    expect(recs.at(-1)!.p).toBeGreaterThan(0.6); // later ones learned from the accepted answers
+    expect(recs[0]!.p).toBeGreaterThan(0.8); // 28 earlier approvals seen, so no longer the raw 0.6
     store.close();
   });
 
@@ -134,7 +134,7 @@ describe("replay: records and order", () => {
     const flaky: ScoringEngine = {
       version: "local:flaky",
       async score(input) {
-        if (++n > 2) throw new Error("down");
+        if (++n > 30) throw new Error("down");
         return Object.fromEntries(Object.keys(input.questions).map((k) => [k, { type: "noul", p: 0.9 } as RawScore]));
       },
     };
