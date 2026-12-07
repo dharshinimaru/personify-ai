@@ -73,17 +73,22 @@ export async function evalCommand(args: string[], env: CliEnv, deps: EvalDeps = 
   }
 
   const lines = renderEval(summary);
-  if (!args.includes("--dry-run")) {
-    const real = openStore(env.dbPath);
-    try {
-      real.setKv(EVAL_KEY, JSON.stringify(summary));
-      saveWorkHistory(real, history);
-    } finally {
-      real.close();
-    }
-    lines.push("", "  Saved. `personify status` and `personify report` show it.");
-  }
+  // Written first: a run takes a while, and saving can fail (a read-only database, a full disk).
   const json = value("--json");
   if (json) writeFileSync(json, `${JSON.stringify(summary, null, 2)}\n`, { mode: 0o600 });
+  if (!args.includes("--dry-run")) {
+    try {
+      const real = openStore(env.dbPath);
+      try {
+        real.setKv(EVAL_KEY, JSON.stringify(summary));
+        saveWorkHistory(real, history);
+      } finally {
+        real.close();
+      }
+      lines.push("", "  Saved. `personify status` and `personify report` show it.");
+    } catch {
+      lines.push("", "  Couldn't save it (is the database writable?), so `status` won't show it.");
+    }
+  }
   return { code: 0, lines };
 }
