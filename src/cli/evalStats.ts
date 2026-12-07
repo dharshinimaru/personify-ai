@@ -4,13 +4,14 @@ import { brier, ece } from "../core/calibration/metrics.js";
 export const ACT_AT = 0.9;
 export const MIN_CASES = 30;
 
-export type EvalKind = "permission" | "done" | "question" | "work";
+export type EvalKind = "permission" | "done" | "question" | "work" | "quiz";
 
 export const KIND_LABEL: Record<EvalKind, string> = {
   permission: "permission prompts",
   done: "done claims",
   question: "agent questions",
   work: "edits you later changed or sent back",
+  quiz: "deep-quiz picks (30% held out)",
 };
 
 /** One held-out decision, as both predictors saw it. */
@@ -25,6 +26,8 @@ export interface Pair {
   by: boolean;
   /** The baseline's `b` after a calibrator fit on its own training-window outputs. */
   bc?: number;
+  /** Deep quiz only: the chance of picking right by luck (1 / number of options). */
+  chance?: number;
 }
 
 export interface PredictorStats {
@@ -52,6 +55,9 @@ export interface KindResult {
   baseline: PredictorStats;
   /** The baseline after the same pooled calibration Personify gets, fit on its own training outputs. */
   baselineCalibrated?: PredictorStats;
+  /** Deep quiz only: average chance of a lucky pick, and whether Personify's accuracy beats it. */
+  chance?: number;
+  beatsChance?: boolean;
   /** Brier of always guessing the training rate: what no judgment at all scores. */
   baseRateBrier: number | null;
   /** Personify minus baseline: below zero favours Personify. */
@@ -122,17 +128,21 @@ export function bootstrapDelta(pairs: Pair[], reps = 4000, seed = 7): { delta: n
 export function summarizeKind(kind: EvalKind, pairs: Pair[], trained: number, trainRate: number | null, failed = 0): KindResult {
   const enough = pairs.length >= MIN_CASES;
   const sessions = new Set(pairs.map((x) => x.session)).size;
-  const boot = bootstrapDelta(pairs);
+  // The deep quiz is pre-registered against the calibrated baseline; the other kinds against the plain one.
+  const boot = bootstrapDelta(kind === "quiz" ? pairs.map((x) => ({ ...x, b: x.bc ?? x.b })) : pairs);
   // One session cannot give an interval, and a handful of cases cannot give a verdict.
   const verdict: Verdict = !enough || !boot || sessions < 2 ? "tie" : boot.high < 0 ? "personify_better" : boot.low > 0 ? "baseline_better" : "tie";
-  const isChoice = kind === "question";
+  const isChoice = kind === "question" || kind === "quiz";
+  const personify = predictorStats(pairs.map((x) => ({ p: x.p, y: x.py, held: x.held })), isChoice);
+  const chance = kind === "quiz" && pairs.length > 0 && pairs.every((x) => x.chance !== undefined) ? pairs.reduce((a, x) => a + x.chance!, 0) / pairs.length : undefined;
   return {
     kind,
     n: pairs.length,
     positives: pairs.filter((x) => x.py).length,
     sessions,
     trained,
-    personify: predictorStats(pairs.map((x) => ({ p: x.p, y: x.py, held: x.held })), isChoice),
+    personify,
+    ...(chance !== undefined ? { chance, beatsChance: (personify.accuracy ?? 0) > chance } : {}),
     baseline: predictorStats(pairs.map((x) => ({ p: x.b, y: x.by })), isChoice),
     ...(pairs.length > 0 && pairs.every((x) => x.bc !== undefined) ? { baselineCalibrated: predictorStats(pairs.map((x) => ({ p: x.bc!, y: x.by })), isChoice) } : {}),
     baseRateBrier: trainRate === null || isChoice ? null : brier(pairs.map(() => trainRate), pairs.map((x) => Number(x.py))),
@@ -175,8 +185,9 @@ export function renderEval(s: EvalSummary): string[] {
       lines.push(`  ${(who === "Personify" ? KIND_LABEL[k.kind] : "").padEnd(38)} ${who.padEnd(22)} ${String(m.n).padStart(4)} ${num(m.brier).padStart(6)} ${num(m.ece).padStart(6)} ${pct(m.accuracy).padStart(5)} ${String(m.acts).padStart(5)} ${pct(m.precision).padStart(6)}`);
     }
     const interval = k.delta === null ? "no cases" : `Brier difference ${k.delta >= 0 ? "+" : ""}${k.delta.toFixed(4)} [${k.low!.toFixed(4)}, ${k.high!.toFixed(4)}] over ${k.sessions} session(s)`;
+    const lucky = k.chance === undefined ? "" : ` Compared with the baseline + calibration row. Its top pick was right ${pct(k.personify.accuracy)} of the time; picking at random would be ${pct(k.chance)}${k.beatsChance ? "" : " (Personify does no better than that)"}.`;
     const why = !k.enough ? ` (not enough data: ${k.n} cases, needs ${MIN_CASES})` : "";
-    lines.push(`    verdict: ${VERDICT_WORDS[k.verdict]}${why}. ${interval}. Event happened in ${k.positives} of ${k.n}${k.baseRateBrier === null ? "" : `; always guessing the old rate scores ${num(k.baseRateBrier)}${beatsBaseRate(k) === false ? " (Personify does no better than that)" : ""}`}.${k.failed ? ` ${k.failed} case(s) the model failed on were left out.` : ""}`);
+    lines.push(`    verdict: ${VERDICT_WORDS[k.verdict]}${why}. ${interval}. Event happened in ${k.positives} of ${k.n}${k.baseRateBrier === null ? "" : `; always guessing the old rate scores ${num(k.baseRateBrier)}${beatsBaseRate(k) === false ? " (Personify does no better than that)" : ""}`}.${lucky}${k.failed ? ` ${k.failed} case(s) the model failed on were left out.` : ""}`);
   }
   return lines;
 }

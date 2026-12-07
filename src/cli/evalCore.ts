@@ -27,6 +27,7 @@ import type { Store } from "../daemon/store.js";
 import { requestFor, replayHistory, splitByTime, SOURCE_SHARE } from "./replay.js";
 import { askedIn } from "./replayBehaviours.js";
 import { isDoneClaim } from "./audit.js";
+import { heldOut, scorableAnswers } from "./deepQuiz.js";
 import { ACT_AT, summarizeKind, type KindResult, type Pair } from "./evalStats.js";
 
 /** One way of asking the baseline: `invert` when "yes" means the event did not happen. */
@@ -226,7 +227,9 @@ export async function runEval(o: EvalInput): Promise<KindResult[]> {
   };
   const active = (from: Rule[], repo: string | undefined): Rule[] => selectActiveRules(from, repo, 8);
   const progress = (kind: string, i: number, n: number): void => o.onProgress?.(kind, i, n);
-  return [await permission(), await done(), await questions(), await work()];
+  const four = [await permission(), await done(), await questions(), await work()];
+  const deep = await quiz();
+  return deep ? [...four, deep] : four;
 
   async function permission(): Promise<KindResult> {
     const { source } = splitByTime(decisions);
@@ -379,5 +382,69 @@ export async function runEval(o: EvalInput): Promise<KindResult[]> {
       }
     }
     return summarizeKind("work", pairs, train.length, rate(train.map(sentBack)), failed);
+  }
+
+  /**
+   * The deep quiz: answers to `personify quiz --deep`, a fixed pseudo-random 30% held out (QUIZ-EVAL.md).
+   * Neither side sees a held-out answer. Absent when there are no scorable answers yet.
+   */
+  async function quiz(): Promise<KindResult | undefined> {
+    const all = scorableAnswers(o.store.listLabels("quiz"));
+    if (all.length === 0) return undefined;
+    const train = all.filter((l) => !heldOut(l));
+    const test = all.filter(heldOut).slice(-limit);
+    const memory = memoryAt("\uffff");
+    const asQuestion = (l: (typeof all)[number]): AgentQuestion => ({ text: l.subject, options: l.options!, multiSelect: false, guardText: l.subject });
+    const line = (l: (typeof all)[number]): string => `- [${l.choiceKind!.replace(/_/g, " ")}, ${l.repo ?? "?"}] ${redactSummary(l.subject, 140)} -> picked "${l.chosen}"${l.depends ? ` (${l.depends})` : ""}`;
+    // Training answers as notes. When scoring a training answer, that answer is left out of its own notes.
+    const notesWithout = (skip?: string): string => {
+      const lines: string[] = [];
+      let size = 0;
+      for (const l of train.filter((x) => x.id !== skip).reverse()) {
+        const t = line(l);
+        if (size + t.length > 14_000) break;
+        lines.push(t);
+        size += t.length + 1;
+      }
+      return `${memory.text}\n\n## What I picked when asked about the agent's choices\n${lines.join("\n") || "- none yet"}`;
+    };
+
+    const key = { user: "local", domain: "coding:quiz", question_type: "noul" } as const;
+    const calibrator = new HierarchicalCalibrator();
+    const past: PastAnswer[] = [];
+    for (const [i, l] of train.entries()) {
+      progress("quiz: warm-up", i, train.length);
+      try {
+        const s = await scoreQuestion(o.scoring, asQuestion(l), l.choiceKind!, l.repo, past, active(memory.rules, l.repo));
+        await calibrator.observe(key, { type: "noul", p: clampP(s.raw) }, s.choice === l.chosen);
+      } catch {
+        /* teaches nothing */
+      }
+      past.push({ category: l.choiceKind!, ...(l.repo ? { repo: l.repo } : {}), options: l.options!, chosen: l.chosen! });
+    }
+    await calibrator.refitPriors();
+
+    progress("quiz: baseline calibration", 0, 1);
+    const calibrated = await calibrateBaseline("coding:quiz_baseline", train.map((l) => async () => {
+      const b = await baselineChoice(o.baseline, notesWithout(l.id), asQuestion(l));
+      return { p: b.p, y: b.choice === l.chosen };
+    }));
+
+    const notes = notesWithout();
+    const pairs: Pair[] = [];
+    let failed = 0;
+    for (const [i, l] of test.entries()) {
+      progress("quiz: scoring", i, test.length);
+      try {
+        const q = asQuestion(l);
+        const s = await scoreQuestion(o.scoring, q, l.choiceKind!, l.repo, past, active(memory.rules, l.repo));
+        const p = ((await calibrator.calibrate(key, { type: "noul", p: clampP(s.raw) })).answer as { value: number }).value;
+        const b = await baselineChoice(o.baseline, notes, q);
+        pairs.push({ session: `${l.repo ?? "?"}:${l.choiceKind}`, p, py: s.choice === l.chosen, held: false, b: b.p, by: b.choice === l.chosen, bc: await calibrated(b.p), chance: 1 / l.options!.length });
+      } catch {
+        failed++;
+      }
+    }
+    return summarizeKind("quiz", pairs, train.length, null, failed);
   }
 }

@@ -39,3 +39,20 @@ reps, seed 7). Spend cap $2.
 
 **Run discipline.** One run. Prompts, weights and thresholds are not changed after the held-out
 answers are scored. Cases a model failed on are left out and counted.
+
+## Status and how to run it
+
+**Not run yet: there are no deep-quiz answers on this machine.** The quiz is yours to answer; nothing
+here answers it for you. With no scorable answers `personify eval` adds no quiz row.
+
+1. `personify quiz --deep`: answer as many as you like (q stops, Enter skips, a skipped one comes back).
+   Resume any time. Aim for all 100, as about 30 held-out answers are needed for a verdict.
+2. `personify eval`: adds the row "deep-quiz picks (30% held out)" using the local model for both
+   sides. This is the same code path, with a local baseline in place of Haiku.
+3. The pre-registered comparison, against Haiku with the $2 cap (sends the notes and the redacted
+   questions to the Claude API, so it asks for the flag):
+   `node dist/bench/frontierBaseline.js --send-history --cap 2 --json quiz-eval.json`
+
+Implementation notes (none of these change the rule above): the deep-quiz row is judged against the
+"baseline + calibration" row, not the plain baseline; training answers carry full weight in Personify's
+record of your earlier picks; held-out membership is `isHeldOut` in `src/cli/deepQuiz.ts`.
