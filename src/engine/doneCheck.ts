@@ -12,7 +12,7 @@
  */
 import type { DecisionContext, Rule } from "../shared/schema.js";
 import { redactSummary } from "../ingest/decisions.js";
-import { LOCAL_MODEL, parseJsonLoose, type LlmClient } from "./llm.js";
+import { BRIEF_MAX_TOKENS, citedRuleIds, LOCAL_MODEL, parseJsonLoose, type LlmClient } from "./llm.js";
 import { grantsPermission, isBadRuleText } from "./rules.js";
 import { ruleAppliesToRepo, type ScopeContext } from "./repoScope.js";
 
@@ -51,17 +51,23 @@ const SYSTEM = `You estimate how likely a specific user is to OBJECT to the RESU
 Output a calibrated probability, not a verdict. Be conservative: most completions are fine. Raise the probability when the claim conflicts with the goal or the user's rules, when tool results show errors or failures that the summary glosses over, or when the claim is unverified or overreaching.
 Respond with ONLY JSON: {"p_object": <number 0..1>, "objection": "<one sentence: what the user would object to>", "ruleIds": [<ids of rules that drove the estimate>]}`;
 
+/** The live check: only what the score needs, so it answers in time. */
+const BRIEF_SYSTEM = `Estimate the probability (0..1) that this user's next message says the finished work is wrong, broken, incomplete or not what they wanted. Most completions are fine; go high only when the claim conflicts with the goal or a rule, hides errors, or is unverified.
+Reply with ONLY compact JSON: {"p_object":<0..1>,"rules":[<numbers of the rules that apply>]}`;
+
 export class DoneCheckDetector {
   private readonly rethrow: boolean;
   private readonly unredacted: boolean;
   private readonly model: string;
   private readonly maxTokens: number;
+  private readonly brief: boolean;
   constructor(
     private readonly llm: LlmClient,
-    opts: { rethrow?: boolean; unredacted?: boolean; model?: string; maxTokens?: number } = {},
+    opts: { rethrow?: boolean; unredacted?: boolean; model?: string; maxTokens?: number; brief?: boolean } = {},
   ) {
+    this.brief = opts.brief === true;
     this.model = opts.model ?? LOCAL_MODEL;
-    this.maxTokens = opts.maxTokens ?? 500;
+    this.maxTokens = opts.maxTokens ?? (this.brief ? BRIEF_MAX_TOKENS : 500);
     this.rethrow = opts.rethrow === true;
     this.unredacted = opts.unredacted === true;
   }
@@ -72,8 +78,8 @@ export class DoneCheckDetector {
     try {
       text = await this.llm.complete({
         model: this.model,
-        system: SYSTEM,
-        user: buildPrompt(input, evidence.rules, this.unredacted),
+        system: this.brief ? BRIEF_SYSTEM : SYSTEM,
+        user: this.brief ? briefPrompt(input, evidence.rules) : buildPrompt(input, evidence.rules, this.unredacted),
         maxTokens: this.maxTokens,
       });
     } catch (err) {
@@ -90,8 +96,7 @@ export class DoneCheckDetector {
           ? Number(o.p_object)
           : NaN;
     if (!Number.isFinite(raw)) return this.fail(fallback);
-    const ids = new Set(evidence.rules.map((r) => r.id));
-    const ruleIds = Array.isArray(o.ruleIds) ? o.ruleIds.filter((x): x is string => typeof x === "string" && ids.has(x)) : [];
+    const ruleIds = citedRuleIds(o, evidence.rules.slice(0, 8));
     const objection = typeof o.objection === "string" && o.objection.trim() ? cut(o.objection, 160) : undefined;
     return { pObject: clamp01(raw), ruleIds, ...(objection ? { objection } : {}) };
   }
@@ -100,6 +105,15 @@ export class DoneCheckDetector {
     if (this.rethrow) throw new Error("done check: unparsable model response");
     return fallback();
   }
+}
+
+function briefPrompt(input: DoneCheckInput, rules: Rule[]): string {
+  const lines = [`Goal: ${redactSummary(input.goal || "unknown", 160)}`];
+  for (const r of input.redirections.slice(-2)) lines.push(`User said earlier: ${redactSummary(r, 80)}`);
+  lines.push(`Agent says: ${redactSummary(input.agentSummary || "(none)", 300)}`);
+  for (const r of input.toolResults.slice(-2)) lines.push(`${r.ok ? "OK" : "ERROR"}: ${redactSummary(r.snippet, 120)}`);
+  rules.slice(0, 8).forEach((r, i) => lines.push(`Rule ${i + 1}: ${redactSummary(r.text, 100)}`));
+  return lines.join("\n");
 }
 
 function buildPrompt(input: DoneCheckInput, rules: Rule[], unredacted = false): string {

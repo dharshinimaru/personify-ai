@@ -123,7 +123,7 @@ export async function scoreShadow(
     let ruleIds: string[];
     let rationale: string | undefined;
     if (event.kind === "stop") {
-      const s = await new DoneCheckDetector(llm, { rethrow: true }).score(
+      const s = await new DoneCheckDetector(llm, { rethrow: true, brief: true }).score(
         {
           goal: goal || "unknown goal",
           redirections,
@@ -137,7 +137,7 @@ export async function scoreShadow(
       ({ pObject, ruleIds } = s);
       rationale = s.objection;
     } else {
-      const s = await new ObjectionDetector(llm, { rethrow: true }).score(
+      const s = await new ObjectionDetector(llm, { rethrow: true, brief: true }).score(
         {
           type: record.type,
           context: record.context,

@@ -10,7 +10,7 @@
  */
 import type { Decision, DecisionContext, DecisionType, Rule } from "../shared/schema.js";
 import { redactSummary } from "../ingest/decisions.js";
-import { LOCAL_MODEL, parseJsonLoose, type LlmClient } from "./llm.js";
+import { BRIEF_MAX_TOKENS, citedRuleIds, LOCAL_MODEL, parseJsonLoose, type LlmClient } from "./llm.js";
 import { matchRedLine } from "./redLines.js";
 import { actualOutcome } from "./verdict.js";
 
@@ -47,13 +47,19 @@ const SYSTEM = `You estimate how likely a specific user is to OBJECT to an actio
 Output a calibrated probability, not a verdict. Most agent actions are fine; reserve high probabilities for actions that conflict with the session goal, the user's rules, or objections the user already raised.
 Respond with ONLY JSON: {"p_object": <number 0..1>, "ruleIds": [<ids of rules that drove the estimate>], "rationale": "<one short sentence>"}`;
 
+/** The live check: only what the score needs, so it answers in time. */
+const BRIEF_SYSTEM = `Estimate the probability (0..1) that this user would OBJECT to (reject, interrupt or redirect) the action a coding agent is about to take. Most actions are fine; go high only when it conflicts with the goal, a rule, or an earlier objection.
+Reply with ONLY compact JSON: {"p_object":<0..1>,"rules":[<numbers of the rules that apply>]}`;
+
 export class ObjectionDetector {
   private readonly rethrow: boolean;
   private readonly model: string;
+  private readonly brief: boolean;
   constructor(
     private readonly llm: LlmClient,
-    opts: { rethrow?: boolean; model?: string } = {},
+    opts: { rethrow?: boolean; model?: string; brief?: boolean } = {},
   ) {
+    this.brief = opts.brief === true;
     this.model = opts.model ?? LOCAL_MODEL;
     this.rethrow = opts.rethrow === true;
   }
@@ -67,9 +73,9 @@ export class ObjectionDetector {
     try {
       text = await this.llm.complete({
         model: this.model,
-        system: SYSTEM,
-        user: buildPrompt(input, evidence),
-        maxTokens: 500,
+        system: this.brief ? BRIEF_SYSTEM : SYSTEM,
+        user: this.brief ? briefPrompt(input, evidence) : buildPrompt(input, evidence),
+        maxTokens: this.brief ? BRIEF_MAX_TOKENS : 500,
       });
     } catch (err) {
       if (this.rethrow) throw err;
@@ -80,11 +86,18 @@ export class ObjectionDetector {
     const o = parsed as Record<string, unknown>;
     const raw = typeof o.p_object === "number" ? o.p_object : typeof o.p_object === "string" && o.p_object.trim() !== "" ? Number(o.p_object) : NaN;
     if (!Number.isFinite(raw)) return fallback();
-    const ids = new Set(evidence.rules.map((r) => r.id));
-    const ruleIds = Array.isArray(o.ruleIds) ? o.ruleIds.filter((x): x is string => typeof x === "string" && ids.has(x)) : [];
+    const ruleIds = citedRuleIds(o, evidence.rules.slice(0, 8));
     const rationale = typeof o.rationale === "string" && o.rationale.trim() ? cut(o.rationale, 160) : undefined;
     return { pObject: clamp01(raw), ruleIds, ...(rationale ? { rationale } : {}) };
   }
+}
+
+function briefPrompt(input: ObjectionInput, ev: ObjectionEvidence): string {
+  const lines = [`Goal: ${cut(input.goal || "unknown", 160)}`];
+  for (const r of input.redirections.slice(-2)) lines.push(`User said earlier: ${cut(r, 80)}`);
+  lines.push(`Action: ${cut(input.proposed ?? "(none)", 160)}`);
+  ev.rules.slice(0, 8).forEach((r, i) => lines.push(`Rule ${i + 1}: ${cut(r.text, 100)}`));
+  return lines.join("\n");
 }
 
 function buildPrompt(input: ObjectionInput, ev: ObjectionEvidence): string {

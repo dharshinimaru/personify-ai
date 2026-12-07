@@ -101,7 +101,7 @@ export async function replayBehaviours(o: BehaviourReplayOptions): Promise<Behav
 
     if (want("done") && doneTargets.has(e)) {
       try {
-        const s = await new DoneCheckDetector(o.llm, { rethrow: true }).score(
+        const s = await new DoneCheckDetector(o.llm, { rethrow: true, brief: true }).score(
           { goal: e.goal, redirections: e.redirections, agentSummary: redactSummary(e.finalText, 400), toolResults: [], context: context(e), baseRate: BASE_RATE },
           { rules: active(e) },
         );
@@ -118,7 +118,7 @@ export async function replayBehaviours(o: BehaviourReplayOptions): Promise<Behav
         const category = objectionCategory(ev.tool!.name, ev.tool!.input);
         const what = describeChange(ev);
         try {
-          const s = await new ObjectionDetector(o.llm, { rethrow: true }).score(
+          const s = await new ObjectionDetector(o.llm, { rethrow: true, brief: true }).score(
             { type: category, context: context(e), options: [], proposed: what, goal: e.goal, redirections: e.redirections, recentActions: [], baseRate: BASE_RATE },
             { rules: active(e, rules.filter((r) => r.decisionType === category)), similarRejects: [] },
           );

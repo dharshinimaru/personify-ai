@@ -64,3 +64,21 @@ function balancedEnd(s: string, start: number): number {
   }
   return -1;
 }
+
+/** Token cap for a brief score: a number and a few rule numbers. */
+export const BRIEF_MAX_TOKENS = 40;
+
+/**
+ * Rule ids from a score reply. Brief replies cite rules by their number in the prompt (1-based), so the
+ * model doesn't spend its time writing out long ids; full ids are still accepted.
+ */
+export function citedRuleIds(o: Record<string, unknown>, rules: { id: string }[]): string[] {
+  const ids = new Set(rules.map((r) => r.id));
+  const cited = [...(Array.isArray(o.rules) ? o.rules : []), ...(Array.isArray(o.ruleIds) ? o.ruleIds : [])];
+  const out = cited.flatMap((x) => {
+    if (typeof x === "string" && ids.has(x)) return [x];
+    const r = Number.isInteger(Number(x)) ? rules[Number(x) - 1] : undefined;
+    return r ? [r.id] : [];
+  });
+  return [...new Set(out)];
+}
