@@ -96,6 +96,8 @@ interface Pending {
   mode?: string;
   /** Redacted description of the requested action. */
   what?: string;
+  /** Repo name of a permission prompt, so trust can be earned per repo. */
+  repo?: string;
   options?: Record<string, string[]>;
   texts?: Record<string, string>;
 }
@@ -347,7 +349,7 @@ export class Dogfood {
     s: Session,
     kind: Kind,
     f: { state: Record<string, unknown>; questions: DecideRequest["questions"] },
-    extra: { tool?: string; type?: DecisionType; mode?: string; what?: string; options?: Record<string, string[]>; texts?: Record<string, string> },
+    extra: { tool?: string; type?: DecisionType; mode?: string; what?: string; repo?: string; options?: Record<string, string[]>; texts?: Record<string, string> },
     live?: { timeoutMs: number },
   ): Pending | null {
     if (this.now() < this.pausedUntil) {
@@ -396,6 +398,21 @@ export class Dogfood {
     }
   }
 
+  /**
+   * Forget the open guess for a prompt that was held while the user was away: it never ran and they
+   * never saw it, so nothing that happens next is their answer.
+   */
+  discard(event: AgentEvent): void {
+    try {
+      if (!event.tool) return;
+      const s = this.session(event.sessionId);
+      const what = whatOf(event);
+      s.pending = s.pending.filter((p) => !(p.kind === "permission" && !p.auto && p.tool === event.tool!.name && p.what === what));
+    } catch {
+      this.o.log?.("dogfood: discard error");
+    }
+  }
+
   private report(p: Pending, body: Body): void {
     if (p.kind === "permission" || p.kind === "auto_done") this.logPermission(p, body.outcome);
     void p.decisionId.then(async (id) => {
@@ -417,7 +434,7 @@ export class Dogfood {
         if (!r || typeof a?.value !== "number" || typeof r.threshold !== "number") return;
         const record: PermissionRecord = {
           ts, type: p.type!, tool: p.tool!.slice(0, 64), ...(p.what ? { what: p.what } : {}), p: a.value, threshold: r.threshold,
-          outcome: outcome as PermissionOutcome, live: p.live === true, ...(p.auto ? { auto: true } : {}), ...(p.mode ? { mode: p.mode } : {}),
+          outcome: outcome as PermissionOutcome, live: p.live === true, ...(p.auto ? { auto: true } : {}), ...(p.mode ? { mode: p.mode } : {}), ...(p.repo ? { repo: p.repo } : {}),
         };
         appendRecord(lg.dir, record);
         lg.onRecord?.(record);

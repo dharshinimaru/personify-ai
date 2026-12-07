@@ -286,8 +286,11 @@ export async function handleEvent(
     const stopHookActive = p?.stop_hook_active === true;
     const started = Date.now();
     let action = await decide(event, req, deps, store, true);
+    // A live decide records the prompt itself; otherwise it is observed below, once.
+    let asked = false;
     if (autoType && deps.dogfood) {
       if (action.action === "allow" && Date.now() - started < AUTO_BUDGET_MS) {
+        asked = true;
         if (await deps.dogfood.answerPermission(event, req.payload)) {
           deps.log?.(`auto-answered permission type=${autoType}`);
           return formatClaudeCode(req.nativeEvent, { action: "answer", answer: "allow", decisionId: "auto" });
@@ -295,10 +298,12 @@ export async function handleEvent(
       }
     }
     const held = holdWhileAway(store, event, req.payload, action, userName);
-    if (held) action = held;
-    else {
+    if (held) {
+      action = held;
+      if (asked) deps.dogfood?.discard?.(event);
+    } else {
       // Shown as usual: still learn from it.
-      if (autoType && !(action.action === "allow" && Date.now() - started < AUTO_BUDGET_MS)) deps.dogfood?.observe(event, req.payload, req.nativeEvent);
+      if (autoType && !asked) deps.dogfood?.observe(event, req.payload, req.nativeEvent);
       if (action.action === "escalate") void escalate(action, event, store, { notifier: deps.notifier, log: deps.log }, { nativeEvent: req.nativeEvent, raw: req.payload });
     }
     if (back && action.action === "allow") action = { action: "inform", message: back };
