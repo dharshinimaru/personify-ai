@@ -36,28 +36,46 @@ describe("consent screen", () => {
     expect(t).not.toMatch(/accura/i);
   });
 
-  it("declining consent includes nothing", async () => {
-    const io = scriptedPrompter(["n"]);
+  it("declining (q) includes nothing", async () => {
+    const io = scriptedPrompter(["q"]);
     expect(await consentStep(io, repos, env)).toEqual({ consented: false, includedRepos: [] });
+    expect(io.out.join("\n")).toContain("Nothing was read");
   });
 
-  it("default (Enter) is no consent", async () => {
-    expect((await consentStep(scriptedPrompter([""]), repos, env)).consented).toBe(false);
+  it("closed input is no consent", async () => {
     expect((await consentStep(scriptedPrompter([]), repos, env)).consented).toBe(false);
   });
 
+  it("Enter never means none: it asks again with the options spelled out", async () => {
+    const io = scriptedPrompter(["", "a"]);
+    expect((await consentStep(io, repos, env)).includedRepos).toHaveLength(3);
+    const out = io.out.join("\n");
+    expect(out).toContain("Step 2 of 5 · Choose what it learns from");
+    expect(out).toContain("Nothing chosen yet");
+    expect(out.match(/all listed \(recommended\)/g)).toHaveLength(2);
+  });
+
+  it("n learns from no repos, but setup goes on", async () => {
+    expect(await consentStep(scriptedPrompter(["n"]), repos, env)).toEqual({ consented: true, includedRepos: [] });
+  });
+
+  it("--yes takes all listed repos and still prints the consent text", async () => {
+    const io = scriptedPrompter([]);
+    expect((await consentStep(io, repos, env, true)).includedRepos).toHaveLength(3);
+    expect(io.out.join("\n")).toMatch(/NEVER READS/);
+  });
+
   it("includes only the checked repos, as absolute roots", async () => {
-    const io = scriptedPrompter(["y", "1 3"]);
+    const io = scriptedPrompter(["1 3"]);
     expect(await consentStep(io, repos, env)).toEqual({
       consented: true,
       includedRepos: ["/home/u/code/a", "/home/u/code/c"],
     });
   });
 
-  it("re-asks on bad input; Enter means none", async () => {
-    const io = scriptedPrompter(["y", "99", ""]);
-    const r = await consentStep(io, repos, env);
-    expect(r.includedRepos).toEqual([]);
+  it("re-asks on bad input", async () => {
+    const io = scriptedPrompter(["99", "2"]);
+    expect((await consentStep(io, repos, env)).includedRepos).toEqual(["/home/u/code/b"]);
     expect(io.out.join("\n")).toMatch(/Didn't understand/);
   });
 });

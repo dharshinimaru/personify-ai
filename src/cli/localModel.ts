@@ -30,7 +30,7 @@ export function setupHint(s: LocalStatus): string[] {
       "  To learn rules from your history, install Ollama (https://ollama.com), then run:",
       `    ollama pull ${s.wanted}`,
       "    personify init",
-      "  Until then, hooks and shadow logging still work. Nothing is sent anywhere.",
+      "  Until then, hooks still work and it keeps watching. Nothing is sent anywhere.",
     ];
   }
   if (s.kind === "no_model") {

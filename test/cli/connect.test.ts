@@ -36,7 +36,7 @@ describe("connect step", () => {
     t = tempHome();
     const original = seedClaude();
     const log: string[] = [];
-    const io = scriptedPrompter(["n", "n"]);
+    const io = scriptedPrompter(["n"]);
     const r = await connectStep(io, t.env, present, fakeDaemon(log), "");
     expect(r.connected).toEqual([]);
     expect(r.declined).toEqual(["claude_code", "cursor"]);
@@ -46,7 +46,25 @@ describe("connect step", () => {
     expect(r.daemon).toBe("skipped");
   });
 
-  it("default answer (Enter / closed stdin) is No", async () => {
+  it("Enter alone adds nothing: it asks again; closed stdin is No", async () => {
+    t = tempHome();
+    seedClaude();
+    const io = scriptedPrompter(["", "y"]);
+    expect((await connectStep(io, t.env, present, fakeDaemon([]), "")).connected).toEqual(["claude_code", "cursor"]);
+    expect(io.out.join("\n")).toContain("Type y to add them");
+    expect(io.out.join("\n")).toContain("Personify sees each permission prompt. For now it only watches.");
+  });
+
+  it("--yes connects every detected agent without asking", async () => {
+    t = tempHome();
+    seedClaude();
+    const io = scriptedPrompter([]);
+    const r = await connectStep(io, t.env, present, fakeDaemon([]), "", undefined, true);
+    expect(r.connected).toEqual(["claude_code", "cursor"]);
+    expect(io.out.join("\n")).not.toContain("[y/n]");
+  });
+
+  it("closed stdin is No", async () => {
     t = tempHome();
     const original = seedClaude();
     await connectStep(scriptedPrompter([]), t.env, present, fakeDaemon([]), "");
@@ -57,7 +75,7 @@ describe("connect step", () => {
     t = tempHome();
     const original = seedClaude();
     const log: string[] = [];
-    const r = await connectStep(scriptedPrompter(["y", "n"]), t.env, present, fakeDaemon(log), "");
+    const r = await connectStep(scriptedPrompter(["y"]), t.env, { claude_code: true, cursor: false, codex: false }, fakeDaemon(log), "");
     expect(r.connected).toEqual(["claude_code"]);
     expect(isInstalled(t.env.claudeSettingsPath)).toBe(true);
     const settings = JSON.parse(readFileSync(t.env.claudeSettingsPath, "utf8"));
@@ -94,7 +112,7 @@ describe("connect step", () => {
     seedClaude();
     const io = scriptedPrompter(["y"]);
     await connectStep(io, t.env, { claude_code: true, cursor: false, codex: false }, fakeDaemon([]), "");
-    expect(io.out.join("\n")).toContain("run npm link in the personify repo");
+    expect(io.out.join("\n")).toContain('export PATH="$(npm prefix -g)/bin:$PATH"');
   });
 
   it("stays quiet about PATH when personify-hook is present", async () => {
@@ -105,7 +123,7 @@ describe("connect step", () => {
     writeFileSync(`${bin}/personify-hook`, "#!/bin/sh\n", { mode: 0o755 });
     const io = scriptedPrompter(["n"]);
     await connectStep(io, t.env, { claude_code: true, cursor: false, codex: false }, fakeDaemon([]), bin);
-    expect(io.out.join("\n")).not.toContain("npm link");
+    expect(io.out.join("\n")).not.toContain("npm prefix");
   });
 
   it("says so when no agent is installed", async () => {

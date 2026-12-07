@@ -44,16 +44,16 @@ describe("personify redlines", () => {
   it("changes red lines with the init choices, including custom path globs", async () => {
     t = tempHome();
     seed([{ kind: "action", action: "force_push" }]);
-    const io = scriptedPrompter(["y", "2 5", "infra/**", "bad\u0001", ""]);
+    const io = scriptedPrompter(["y", "2 3", "", "y", "infra/**", "bad\u0001", ""]);
     await redlinesCommand(t.env, io);
     expect(saved()).toEqual([CREDENTIAL_LINE, { kind: "action", action: "delete_files" }, { kind: "path", glob: "infra/**" }]);
     expect(io.out.join("\n")).toMatch(/Saved/);
   });
 
-  it("can remove everything except the locked credential line", async () => {
+  it("can uncheck everything except the locked credential line", async () => {
     t = tempHome();
     seed([{ kind: "action", action: "delete_files" }, { kind: "path", glob: "x/**" }]);
-    await redlinesCommand(t.env, scriptedPrompter(["y", ""]));
+    await redlinesCommand(t.env, scriptedPrompter(["y", "2 5", "", "n"]));
     expect(saved()).toEqual([CREDENTIAL_LINE]);
   });
 

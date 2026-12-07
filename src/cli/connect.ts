@@ -1,5 +1,5 @@
 /**
- * Step 6: connect. Calls the existing installers (src/daemon/install/*) on the REAL config
+ * Step 5: connect. Calls the existing installers (src/daemon/install/*) on the REAL config
  * files, but only after an explicit y/N per agent (default No). Installers back up before
  * modifying and refuse malformed files. Then starts the daemon.
  */
@@ -116,38 +116,48 @@ export async function connectStep(
   daemon: DaemonControl,
   pathVar?: string,
   login?: LoginItemDeps,
+  /** init --yes: connect every detected agent without asking. */
+  yes = false,
 ): Promise<ConnectResult> {
   const result: ConnectResult = { connected: [], declined: [], failed: [] };
   const targets = agentTargets(env, present);
-  io.print("Step 6/7  Connect");
+  io.print("Step 5 of 5 · Connect");
   if (targets.length === 0) {
     io.print("  No supported agent found (looked for ~/.claude, ~/.cursor, ~/.codex). Nothing to connect.");
     result.daemon = "skipped";
     return result;
   }
-  io.print("  Personify adds hook entries to your agent config. Your other settings are kept, and the");
-  io.print("  original file is backed up first. Nothing is modified unless you say yes.");
+  io.print("  Personify will add hooks to:");
+  for (const t of targets) io.print(`    · ${t.label.padEnd(12)} ${tildify(t.path, env.home)}`);
+  io.print("  Your other settings are kept, and each file is backed up first.");
+  io.print();
+  io.print("  Personify sees each permission prompt. For now it only watches.");
+  io.print("  (It also reminds your agent of your rules and red lines, and stops credential access to ask you.)");
   if (!onPath("personify-hook", pathVar)) {
     io.print();
-    io.print("  `personify-hook` is not on your PATH, so the hooks can't run yet (they fail open: your");
-    io.print("  agent keeps working). Fix: run npm link in the personify repo.");
+    io.print("  `personify-hook` is not on your PATH, so the hooks can't run yet (your agent keeps working).");
+    io.print('  Fix: export PATH="$(npm prefix -g)/bin:$PATH"   (add that line to your shell profile)');
   }
-  for (const t of targets) {
-    io.print();
-    io.print(`  ${t.label}: will modify ${tildify(t.path, env.home)}`);
-    if (!(await io.confirm(`  Install personify hooks for ${t.label}?`))) {
-      result.declined.push(t.agent);
-      io.print("  Skipped.");
-      continue;
-    }
+  io.print();
+  let agreed = yes;
+  while (!agreed) {
+    const a = (await io.ask("Add the hooks? [y/n]")).toLowerCase();
+    if (a === "y" || a === "yes") agreed = true;
+    else if (a === "n" || a === "no" || io.eof()) break;
+    else io.print("  Type y to add them, or n to leave your agents as they are.");
+  }
+  if (!agreed) {
+    result.declined.push(...targets.map((t) => t.agent));
+    io.print("  Skipped. Your agent settings were not changed.");
+  }
+  for (const t of agreed ? targets : []) {
     const r = installFor(env, t.agent);
     if (!r.ok) {
       result.failed.push(r);
-      io.print(`  Could not install (file left untouched): ${r.error}`);
+      io.print(`  ${t.label}: could not add them (file left untouched): ${r.error}`);
     } else {
       result.connected.push(t.agent);
-      io.print(r.changed ? "  Installed." : "  Already installed.");
-      if (r.backupPath) io.print(`  Backup: ${tildify(r.backupPath, env.home)}`);
+      io.print(`  ${t.label}: ${r.changed ? "added." : "already there."}${r.backupPath ? ` Backup: ${tildify(r.backupPath, env.home)}` : ""}`);
       if (r.nonstandard) for (const l of nonstandardLines(t.label, r.nonstandard, "kept")) io.print(l);
     }
   }
@@ -162,7 +172,7 @@ export async function connectStep(
     if (!loginItemSupported(login.platform)) {
       result.loginItem = "unsupported";
       io.print(UNSUPPORTED_LINE);
-    } else if (await io.confirm("  Start personify when you log in?", true)) {
+    } else if (yes || (await io.confirm("  Start personify when you log in?", true))) {
       const r = enableLoginItem(env, login);
       result.loginItem = r.ok ? "enabled" : "failed";
       io.print(r.message);

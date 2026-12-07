@@ -29,10 +29,10 @@ import { clearInbox } from "./inbox.js";
 import { saveUserName, userName } from "../engine/localLlm.js";
 
 const COMMANDS: Record<string, string> = {
-  init: "detect agents, consent, learn from history, review rules, red lines, connect hooks",
-  status: "what I've learned, what's connected, mode per decision type",
+  init: "set up in 5 steps; `--yes` takes the recommended choices, `--no-login-item` skips start-at-login",
+  status: "how close it is to helping, what it learned, what's connected",
   rules: "list rules (id, strength, scope, active); `rules confirm <id>` to confirm one",
-  inbox: "what's held for you, decisions made for you, drift caught; `inbox clear` empties the held list",
+  inbox: "what's waiting for you, what was answered for you; `inbox clear` empties the held list",
   report: "what happened while you were away: decided as you, needs you, caught (`--hours N`)",
   away: "`away on|off`: while you're away, deny and queue what needs you so the agent keeps going (default off)",
   forget: "delete one rule (`forget <id>`), one repo's decisions and rules (`forget --repo <name>`), or `forget --all [--yes]` to wipe everything",
@@ -59,10 +59,17 @@ export async function main(argv: string[]): Promise<number> {
 
   switch (command) {
     case "init": {
+      if (rest.some((a) => a !== "--yes" && a !== "--no-login-item")) {
+        console.log("usage: personify init [--yes] [--no-login-item]");
+        return 1;
+      }
+      const yes = rest.includes("--yes");
+      const login = rest.includes("--no-login-item") ? {} : { loginItem: realLoginItem };
       const io = readlinePrompter();
       try {
-        await runInit({ io, env, loginItem: realLoginItem }); // declining at any prompt is a normal exit, not an error
-        return 0;
+        const r = await runInit({ io, env, yes, ...login });
+        // Declining at a question is a normal exit; with --yes, not finishing is a failure.
+        return yes && !r.completed ? 1 : 0;
       } finally {
         io.close();
       }

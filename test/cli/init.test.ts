@@ -39,13 +39,16 @@ function seed(): string {
 }
 
 describe("personify init", () => {
-  it("runs the whole flow into a temp home and ends in shadow mode", async () => {
+  const base = () => ({ env: t.env, llm: () => llm, pathVar: "", replay: async () => undefined });
+  /** Repo 1, keep the red lines, no extra path, then yes or no to the hooks. */
+  const answers = (hooks: "y" | "n") => ["1", "", "n", hooks];
+
+  it("runs the 5 steps into a temp home and ends by only watching", async () => {
     t = tempHome();
     const repo = seed();
     const log: string[] = [];
-    // consent y, repos 1, rules accept, red lines "2" (delete files), trust dial keep, connect claude y
-    const io = scriptedPrompter(["y", "1", "", "2", "", "y"]);
-    const r = await runInit({ io, env: t.env, daemon: daemon(log), llm: () => llm, pathVar: "" });
+    const io = scriptedPrompter(answers("y"));
+    const r = await runInit({ ...base(), io, daemon: daemon(log) });
 
     expect(r.completed).toBe(true);
     expect(r.includedRepos).toEqual([repo]);
@@ -57,33 +60,45 @@ describe("personify init", () => {
     const store = openStore(t.env.dbPath);
     const s = store.getSettings("local")!;
     expect(s.includedRepos).toEqual([repo]);
-    expect(s.redLines).toEqual([{ kind: "action", action: "credential_access" }, { kind: "action", action: "delete_files" }]);
+    expect(s.redLines.map((l) => (l.kind === "action" ? l.action : l.glob))).toEqual(["credential_access", "delete_files", "force_push", "db_migration"]);
     expect(s.shareAnonymousDecisions).toBe(false);
-    const learned = store.listRules();
-    expect(learned.some((x) => x.confirmedByUser)).toBe(false); // Enter keeps, never confirms
-    expect(learned.map((x) => x.strength).sort()).toEqual(["strong"]);
+    expect(store.listRules().some((x) => x.confirmedByUser)).toBe(false);
     expect(store.listAutonomy().map((a) => a.mode)).toEqual(Array(6).fill("shadow"));
     store.close();
 
     const out = io.out.join("\n");
-    for (const n of [1, 2, 3, 4, 5, 6, 7]) expect(out).toContain(`Step ${n}/7`);
-    expect(out).toContain("Mode: SHADOW");
-    expect(out).toContain("ACTIVE: injects your goal, rules and red lines at session start; asks agents to verify once before finishing; holds red-line actions for your approval.");
-    expect(out).toContain("SHADOW: predicts your decisions and records them, but never answers for you.");
-    expect(out).not.toMatch(/does not act|block anything/i);
-    expect(out).toMatch(/STRONG/);
-    expect(out).toMatch(/REPO-SPECIFIC/);
-    expect(out).toContain("Things you've pushed back on before");
-    // onboarding must never claim accuracy
-    expect(out).not.toMatch(/accura|backtest|\d+(\.\d+)?\s?%/i);
-    for (const cmd of ["status", "inbox", "forget", "disconnect"]) expect(out).toContain(`personify ${cmd}`);
+    for (const head of ["Check your setup", "Choose what it learns from", "What it learned", "Your red lines", "Connect"].map((h, i) => `Step ${i + 1} of 5 · ${h}`)) expect(out).toContain(head);
+    expect(out).toMatch(/From \d+ past decisions in \d+ sessions: you approved \d+, refused \d+, corrected \d+/);
+    expect(out).toContain("· Prefer the stdlib over new dependencies.");
+    expect(out).toContain("Not enough past prompts to try it on yet.");
+    expect(out).toContain("You're set up. Personify is now watching.");
+    expect(out).toMatch(/It needs about \d+ more answered prompts before it can help\./);
+    expect(out).toContain("personify auto on ask_or_proceed");
+    // Words a new user shouldn't have to know.
+    expect(out).not.toMatch(/shadow|escalat|drift|inject|promot|labell|would[- ]act|decision type/i);
+    for (const cmd of ["status", "disconnect"]) expect(out).toContain(`personify ${cmd}`);
   });
 
-  it("declining consent leaves no learned data and does not touch configs", async () => {
+  it("--yes asks nothing: all repos, default red lines, every agent, and says what it did", async () => {
+    t = tempHome();
+    const repo = seed();
+    const io = scriptedPrompter([]);
+    const r = await runInit({ ...base(), io, daemon: daemon([]), yes: true });
+    expect(r.completed).toBe(true);
+    expect(r.includedRepos).toEqual([repo]);
+    expect(r.connect?.connected).toEqual(["claude_code"]);
+    const out = io.out.join("\n");
+    expect(out).toMatch(/NEVER READS/);
+    expect(out).toContain("Learning from 1 repo.");
+    expect(out).toContain("Red lines: credential access (always on), delete files, force push, db migration.");
+    expect(out).toContain("Claude Code: added.");
+  });
+
+  it("quitting at step 2 leaves no learned data and does not touch configs", async () => {
     t = tempHome();
     seed();
     const before = readFileSync(t.env.claudeSettingsPath, "utf8");
-    const r = await runInit({ io: scriptedPrompter(["n"]), env: t.env, daemon: daemon([]), llm: () => llm });
+    const r = await runInit({ ...base(), io: scriptedPrompter(["q"]), daemon: daemon([]) });
     expect(r.completed).toBe(false);
     expect(existsSync(t.env.dbPath)).toBe(false);
     expect(existsSync(t.env.auditPath)).toBe(false); // nothing was opened, so nothing was logged
@@ -95,26 +110,28 @@ describe("personify init", () => {
     seed();
     const before = readFileSync(t.env.claudeSettingsPath, "utf8");
     const log: string[] = [];
-    const r = await runInit({ io: scriptedPrompter(["y", "1", "", "", "", "n"]), env: t.env, daemon: daemon(log), llm: () => llm, pathVar: "" });
+    const io = scriptedPrompter(answers("n"));
+    const r = await runInit({ ...base(), io, daemon: daemon(log) });
     expect(r.completed).toBe(true);
     expect(readFileSync(t.env.claudeSettingsPath, "utf8")).toBe(before);
     expect(log).toEqual([]);
+    expect(io.out.join("\n")).toContain("not connected to any agent");
   });
 
-  it("works without an API key: decisions kept, no rules, nothing sent", async () => {
+  it("works without a model: decisions kept, no rules, nothing sent", async () => {
     t = tempHome();
     seed();
-    const io = scriptedPrompter(["y", "1", "", "", "", "n"]);
-    const r = await runInit({ io, env: t.env, daemon: daemon([]), llm: () => undefined, pathVar: "" });
+    const io = scriptedPrompter(answers("n"));
+    const r = await runInit({ ...base(), io, daemon: daemon([]), llm: () => undefined });
     expect(r.rules).toBe(0);
     expect(r.decisions).toBeGreaterThan(0);
-    expect(io.out.join("\n")).toContain("No local model was ready");
+    expect(io.out.join("\n")).toContain("No model was ready");
   });
 
   it("includes no repos when none are checked, and scans nothing", async () => {
     t = tempHome();
     seed();
-    const r = await runInit({ io: scriptedPrompter(["y", "", "", "", "", "n"]), env: t.env, daemon: daemon([]), llm: () => llm, pathVar: "" });
+    const r = await runInit({ io: scriptedPrompter(["n", "", "n", "n"]), env: t.env, daemon: daemon([]), llm: () => llm, pathVar: "" });
     expect(r.includedRepos).toEqual([]);
     expect(r.decisions).toBe(0);
   });
@@ -129,11 +146,11 @@ describe("personify init", () => {
   it("re-running init does not clobber a mode already chosen", async () => {
     t = tempHome();
     seed();
-    await runInit({ io: scriptedPrompter(["y", "1", "", "", "", "n"]), env: t.env, daemon: daemon([]), llm: () => llm, pathVar: "" });
+    await runInit({ io: scriptedPrompter(["1", "", "n", "n"]), replay: async () => undefined, env: t.env, daemon: daemon([]), llm: () => llm, pathVar: "" });
     const store = openStore(t.env.dbPath);
     store.upsertAutonomy({ decisionType: "scope", mode: "auto", sampleSize: 12 });
     store.close();
-    await runInit({ io: scriptedPrompter(["y", "1", "", "", "", "n"]), env: t.env, daemon: daemon([]), llm: () => llm, pathVar: "" });
+    await runInit({ io: scriptedPrompter(["1", "", "n", "n"]), replay: async () => undefined, env: t.env, daemon: daemon([]), llm: () => llm, pathVar: "" });
     const again = openStore(t.env.dbPath);
     expect(again.listAutonomy().find((a) => a.decisionType === "scope")?.mode).toBe("auto");
     again.close();
@@ -142,20 +159,24 @@ describe("personify init", () => {
   it("a re-run cannot drop the credential red line", async () => {
     t = tempHome();
     seed();
-    await runInit({ io: scriptedPrompter(["y", "1", "", "", "", "n"]), env: t.env, daemon: daemon([]), llm: () => llm, pathVar: "" });
+    await runInit({ io: scriptedPrompter(["1", "", "n", "n"]), replay: async () => undefined, env: t.env, daemon: daemon([]), llm: () => llm, pathVar: "" });
     const store = openStore(t.env.dbPath);
     const cur = store.getSettings("local")!;
     store.saveSettings({ ...cur, redLines: [] }); // simulate a tampered/older settings row
     store.close();
-    await runInit({ io: scriptedPrompter(["y", "1", "", "", "", "n"]), env: t.env, daemon: daemon([]), llm: () => llm, pathVar: "" });
+    await runInit({ io: scriptedPrompter(["1", "", "n", "n"]), replay: async () => undefined, env: t.env, daemon: daemon([]), llm: () => llm, pathVar: "" });
     const again = openStore(t.env.dbPath);
     expect(again.getSettings("local")!.redLines[0]).toEqual({ kind: "action", action: "credential_access" });
     again.close();
   });
 
   it("done screen reflects whether anything was connected", () => {
-    const text = doneScreen({ connected: [], declined: ["claude_code"], failed: [] }).join("\n");
-    expect(text).toContain("not connected");
-    expect(text).not.toContain("ACTIVE:");
+    const none = doneScreen({ connect: { connected: [], declined: ["claude_code"], failed: [] }, needed: "N" }).join("\n");
+    expect(none).toContain("not connected");
+    expect(none).not.toContain("now watching");
+    const both = doneScreen({ connect: { connected: ["claude_code", "cursor"], declined: [], failed: [] }, needed: "It needs about 10 more prompts you answer yourself before it can help." }).join("\n");
+    expect(both).toContain("Use Claude Code or Cursor as usual.");
+    expect(both).toContain("about 10 more prompts you answer yourself");
+    expect(both).toContain("Claude Code prompts only");
   });
 });

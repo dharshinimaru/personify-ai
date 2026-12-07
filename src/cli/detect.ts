@@ -11,7 +11,6 @@
 import { existsSync, readdirSync } from "node:fs";
 import { dirname, join, parse, resolve } from "node:path";
 import { findTranscriptFiles } from "../ingest/claudeTranscripts.js";
-import { tildify } from "../ingest/privacy/paths.js";
 import type { CliEnv } from "./env.js";
 
 export interface RepoInfo {
@@ -112,20 +111,15 @@ export async function detect(env: CliEnv): Promise<Detection> {
   };
 }
 
-export function renderDetection(d: Detection, env: CliEnv): string[] {
-  const mark = (b: boolean): string => (b ? "found" : "not found");
-  const lines = [
-    "Step 1/7  Detect",
-    "  (Counts only. No transcript has been opened; that only happens after you agree in step 2.)",
-    `  Claude Code  ${mark(d.agents.claudeCode)}   ${d.claudeTranscripts} transcript${d.claudeTranscripts === 1 ? "" : "s"}`,
-    `  Cursor       ${mark(d.agents.cursor)}   (hooks only; history is not read)`,
-    `  Codex        ${mark(d.agents.codex)}   (hooks only; history is not read)`,
-    `  Git repos with Claude Code history: ${d.repos.length}`,
+export function renderDetection(d: Detection): string[] {
+  const here: [boolean, string, string][] = [
+    [d.agents.claudeCode, "Claude Code", ` (${d.claudeTranscripts} past session${d.claudeTranscripts === 1 ? "" : "s"})`],
+    [d.agents.cursor, "Cursor", ""],
+    [d.agents.codex, "Codex", ""],
   ];
-  for (const r of d.repos.slice(0, 15)) lines.push(`    ${tildify(r.root, env.home).padEnd(48)} ${r.transcripts} transcript${r.transcripts === 1 ? "" : "s"}`);
-  if (d.repos.length > 15) lines.push(`    ...and ${d.repos.length - 15} more`);
-  if (d.otherTranscripts > 0) {
-    lines.push(`  ${d.otherTranscripts} transcript(s) are outside a git repo (or their folder is gone) and will be skipped.`);
-  }
+  const found = here.filter(([on]) => on).map(([, name, more]) => name + more);
+  const missing = here.filter(([on]) => !on).map(([, name]) => name);
+  const lines = found.length ? [`  ✓ Agents found: ${found.join(", ")}${missing.length ? `   (not found: ${missing.join(", ")})` : ""}`] : [];
+  if (d.otherTranscripts > 0) lines.push(`    ${d.otherTranscripts} session(s) are outside a git repo, or their folder is gone, and will be skipped.`);
   return lines;
 }

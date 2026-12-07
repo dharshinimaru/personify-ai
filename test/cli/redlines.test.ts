@@ -9,41 +9,42 @@ describe("red lines step", () => {
     expect(io.out.join("\n")).toMatch(/\[x\]\s+1\. Credential access/);
   });
 
-  it("Enter saves just the locked credential line", async () => {
-    expect(await redLinesStep(scriptedPrompter([""]))).toEqual([CREDENTIAL_LINE]);
+  const DEFAULTS = [
+    CREDENTIAL_LINE,
+    { kind: "action", action: "delete_files" },
+    { kind: "action", action: "force_push" },
+    { kind: "action", action: "db_migration" },
+  ];
+
+  it("Enter keeps the pre-checked defaults", async () => {
+    const io = scriptedPrompter(["", ""]);
+    expect(await redLinesStep(io)).toEqual(DEFAULTS);
+    expect(io.out.join("\n")).toContain("Step 4 of 5 · Your red lines");
   });
 
-  it("maps checked actions to RedLine values", async () => {
-    expect(await redLinesStep(scriptedPrompter(["2 3 4"]))).toEqual([
-      CREDENTIAL_LINE,
-      { kind: "action", action: "delete_files" },
-      { kind: "action", action: "force_push" },
-      { kind: "action", action: "db_migration" },
-    ]);
+  it("numbers check and uncheck", async () => {
+    expect(await redLinesStep(scriptedPrompter(["3 4", "", "n"]))).toEqual(DEFAULTS.slice(0, 2));
   });
 
   it("selecting 1 (credentials) cannot remove or duplicate it", async () => {
-    expect(await redLinesStep(scriptedPrompter(["1"]))).toEqual([CREDENTIAL_LINE]);
+    expect(await redLinesStep(scriptedPrompter(["1", "", "n"]))).toEqual(DEFAULTS);
   });
 
-  it("collects custom path globs, deduped, skipping junk", async () => {
-    const out = await redLinesStep(scriptedPrompter(["5", "infra/**", "infra/**", "bad\u0001glob", "**/migrations/**", ""]));
-    expect(out).toEqual([
-      CREDENTIAL_LINE,
-      { kind: "path", glob: "infra/**" },
-      { kind: "path", glob: "**/migrations/**" },
-    ]);
-  });
-
-  it("'all' includes custom paths and every action", async () => {
-    const out = await redLinesStep(scriptedPrompter(["all", "secrets/**", ""]));
-    expect(out).toHaveLength(5);
-    expect(out[4]).toEqual({ kind: "path", glob: "secrets/**" });
+  it("protected paths are a separate yes/no; an empty line finishes only the paths", async () => {
+    const io = scriptedPrompter(["", "y", "infra/**", "infra/**", "bad\u0001glob", "**/migrations/**", "", "left for the next step"]);
+    expect(await redLinesStep(io)).toEqual([...DEFAULTS, { kind: "path", glob: "infra/**" }, { kind: "path", glob: "**/migrations/**" }]);
+    expect(await io.ask("next")).toBe("left for the next step");
   });
 
   it("re-asks on bad input", async () => {
-    const io = scriptedPrompter(["zzz", "2"]);
-    expect(await redLinesStep(io)).toEqual([CREDENTIAL_LINE, { kind: "action", action: "delete_files" }]);
+    const io = scriptedPrompter(["zzz", "", "n"]);
+    expect(await redLinesStep(io)).toEqual(DEFAULTS);
+    expect(io.out.join("\n")).toMatch(/Didn't understand/);
+  });
+
+  it("a re-run keeps what is set, and --yes asks nothing", async () => {
+    const current = [CREDENTIAL_LINE, { kind: "path", glob: "x/**" }] as const;
+    expect(await redLinesStep(scriptedPrompter([]), { current: [...current], yes: true })).toEqual(current);
   });
 
   it("withCredentialLine puts it first and never duplicates", () => {

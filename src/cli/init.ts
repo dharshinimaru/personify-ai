@@ -1,14 +1,14 @@
 /**
- * `personify init`: the onboarding flow. Orchestrates steps 1-7.
+ * `personify init`: the onboarding flow, in 5 steps. `--yes` takes the recommended choice at each.
  *
  * Product rule: onboarding makes NO accuracy claims. Prediction quality is unproven, so the
- * flow reports only what was found and learned, then starts in SHADOW mode.
+ * flow reports only counts from the user's own history, then starts by only watching.
  */
 import { createAuditLog } from "../ingest/privacy/audit.js";
 import type { LlmClient } from "../engine/llm.js";
+import { saveLocalLlmConfig, type LocalLlmConfig } from "../engine/localLlm.js";
 import { openStore, type Store } from "../daemon/store.js";
-import type { AutonomySetting, DecisionType, RedLine, UserSettings } from "../shared/schema.js";
-import { localModelStep, type Probe } from "./localModel.js";
+import type { AutonomySetting, Decision, DecisionType, RedLine, Rule, UserSettings } from "../shared/schema.js";
 import { consentStep } from "./consent.js";
 import { connectStep, type ConnectResult } from "./connect.js";
 import { realDaemon, type DaemonControl } from "./daemonControl.js";
@@ -16,15 +16,21 @@ import { detect, renderDetection } from "./detect.js";
 import type { CliEnv } from "./env.js";
 import type { Prompter } from "./io.js";
 import { redLinesStep, withCredentialLine } from "./redlines.js";
-import { pushbackPatterns, renderPushback, reviewRules } from "./review.js";
-import { persistLearned, renderScan, scan } from "./scan.js";
+import { persistLearned, scan } from "./scan.js";
 import type { LoginItemDeps } from "./loginItem.js";
 import { proposeTrust, readAgentPermissions } from "./agentSettings.js";
-import { trustStep } from "./trustCmd.js";
+import { applyTrust } from "./trustCmd.js";
 import { loadHistory } from "./history.js";
 import { saveNeverRules } from "../daemon/agentRules.js";
-import { renderReplay, replayHistory, type ReplayResult } from "./replay.js";
-import { OllamaScoringEngine, type ScoringEngine } from "../daemon/localScoring.js";
+import { replayHistory, type ReplayResult } from "./replay.js";
+import { memoEngine } from "./replayCmd.js";
+import { OllamaScoringEngine } from "../daemon/localScoring.js";
+import { modelCheck, nodeCheck, realChecks, type SystemChecks } from "./prereqs.js";
+import { neededSentence } from "./progress.js";
+import { AGENT_LABEL } from "./hooksState.js";
+import { promotionStatus, readRecords, wouldAnswer, type PermissionRecord } from "../daemon/autoAnswer.js";
+import { gatesFor, trustLevel } from "../daemon/trust.js";
+import { signalBreakdown } from "../ingest/decisions.js";
 
 export const USER_ID = "local";
 
@@ -41,15 +47,17 @@ export interface InitDeps {
   io: Prompter;
   env: CliEnv;
   daemon?: DaemonControl;
-  /** Overrides the local model step (tests). Returns undefined when no model is available. */
+  /** Take the recommended choice at every question. */
+  yes?: boolean;
+  /** Node, Ollama and model checks (tests). */
+  checks?: SystemChecks;
+  /** Overrides the model check (tests). Returns undefined when no model is available. */
   llm?: () => LlmClient | undefined;
   openStore?: (path: string) => Store;
   pathVar?: string;
-  /** Looks for a local model (default: asks the local server what it has). */
-  probe?: Probe;
-  /** Overrides the history replay (tests). Default: replay with the local model, if one is ready. */
   /** launchctl access for "start at login". Omit to skip the step (tests); the CLI passes the real one. */
   loginItem?: LoginItemDeps;
+  /** Overrides the history replay (tests). Default: replay with the local model. */
   replay?: (store: Store) => Promise<ReplayResult | undefined>;
 }
 
@@ -83,110 +91,173 @@ export function ensureShadowMode(store: Store): void {
   }
 }
 
-export function doneScreen(connect: ConnectResult | undefined): string[] {
-  const connected = connect?.connected.length ?? 0;
+export interface DoneInfo {
+  connect: ConnectResult | undefined;
+  /** "It needs about N more ..." (cli/progress.ts). */
+  needed: string;
+}
+
+export function doneScreen({ connect, needed }: DoneInfo): string[] {
+  const connected = connect?.connected ?? [];
+  if (connected.length === 0) {
+    return [
+      "Personify has learned from your history, but is not connected to any agent, so it is not watching yet.",
+      "",
+      "  Connect when you're ready:   personify init",
+      "  See what it learned:         personify rules",
+    ];
+  }
+  const names = connected.map((a) => AGENT_LABEL[a]);
+  const list = names.length > 1 ? `${names.slice(0, -1).join(", ")} or ${names.at(-1)}` : names[0]!;
   return [
-    "Step 7/7  Done",
+    "You're set up. Personify is now watching.",
     "",
-    "  Mode: SHADOW",
-    ...(connected > 0
-      ? [
-          "  ACTIVE: injects your goal, rules and red lines at session start; asks agents to verify once before finishing; holds red-line actions for your approval.",
-          "  SHADOW: predicts your decisions and records them, but never answers for you.",
-        ]
-      : ["  Personify has learned your rules but is not connected to any agent yet.", "  Run `personify init` again to connect when you're ready."]),
+    "  What happens now",
+    `  · Use ${list} as usual. Answer prompts yourself.`,
+    "  · Personify guesses each prompt silently and keeps score.",
+    `  · ${needed}`,
+    "  · You'll get a notification when it's ready. Then run:",
+    "      personify auto on ask_or_proceed",
+    ...(connected.some((a) => a !== "claude_code")
+      ? ["  · It scores and answers Claude Code prompts only. In Cursor and Codex it keeps your red lines."]
+      : []),
+    ...(connect?.daemon === "failed" ? ["", "  The background service did not start, so nothing is watched yet. Run `personify init` again."] : []),
     "",
-    "  personify status       what it has learned and what it's doing",
-    "  personify inbox        decisions made for you, escalations, drift caught",
-    "  personify forget       delete one rule, or `forget --all` to wipe everything",
-    "  personify disconnect   remove the hooks (your data stays until you forget it)",
+    "  Check progress anytime:   personify status",
+    "  Undo everything:          personify disconnect",
   ];
 }
 
-async function defaultReplay(store: Store, env: CliEnv, llm: LlmClient | undefined, io: Prompter): Promise<ReplayResult | undefined> {
-  if (!llm) return undefined; // no local model: nothing to score with (the scan already said so)
-  io.print("Replaying your past permission prompts (the newest third, scored by the local model)...");
+/** "From N past decisions in M sessions: you approved X, refused Y, corrected Z." */
+export function learnedSentence(decisions: Decision[], sessions: number): string {
+  if (decisions.length === 0) return "No past decisions to learn from yet. Personify will learn as you work.";
+  const b = signalBreakdown(decisions);
+  const answered = b.answered + b.other;
+  return `From ${decisions.length} past decision${decisions.length === 1 ? "" : "s"} in ${sessions} session${sessions === 1 ? "" : "s"}: you approved ${b.accepted + b.movedOn}, refused ${b.rejected + b.interrupted}, corrected ${b.corrected}${answered ? `, answered ${answered} question${answered === 1 ? "" : "s"}` : ""}.`;
+}
+
+export function ruleSentences(rules: Rule[]): string[] {
+  if (rules.length === 0) return ["  No rules yet: it writes them from the times you say no or correct your agent."];
+  return [
+    "  Rules it learned:",
+    ...rules.map((r) => {
+      const where = r.scope.kind === "repo" || r.scope.kind === "repo_phase" ? ` (in ${r.scope.repo})` : "";
+      return `    · ${r.text.replace(/\.$/, "")}${where}.`;
+    }),
+    "  Remove any of them later: `personify rules` shows each id, `personify forget <id>` deletes it.",
+  ];
+}
+
+/** "On your last N prompts it would have answered A by itself and got W wrong." */
+export function replaySentence(records: PermissionRecord[]): string {
+  const replayed = records.filter((r) => r.source === "replay");
+  if (replayed.length === 0) return "  Not enough past prompts to try it on yet. It starts with your next ones.";
+  const answered = replayed.filter(wouldAnswer);
+  const wrong = answered.filter((r) => r.outcome !== "accepted").length;
+  return `  On your last ${replayed.length} prompts it would have answered ${answered.length} by itself and got ${wrong} wrong.`;
+}
+
+async function tryOnHistory(store: Store, env: CliEnv, llm: LlmClient | undefined, io: Prompter): Promise<void> {
+  if (!llm) return;
+  io.print("  Trying it on your recent prompts (this can take a few minutes)...");
   try {
-    const engine: ScoringEngine = new OllamaScoringEngine(llm);
-    return await replayHistory({ store, dir: env.personifyDir, engine });
+    let shown = 0;
+    await replayHistory({
+      store,
+      dir: env.personifyDir,
+      engine: memoEngine(new OllamaScoringEngine(llm)),
+      onProgress: (done, total) => {
+        const quarter = total ? Math.floor((done / total) * 4) : 0;
+        if (quarter > shown && quarter < 4) io.print(`    ${(shown = quarter) * 25}%`);
+      },
+    });
   } catch {
-    io.print("  Replay skipped: something went wrong. `personify replay` tries again.");
-    return undefined;
+    io.print("  Skipped: something went wrong. `personify replay` tries again.");
   }
 }
 
 export async function runInit(deps: InitDeps): Promise<InitResult> {
   const { io, env } = deps;
+  const yes = deps.yes === true;
   const daemon = deps.daemon ?? realDaemon;
+  const checks = deps.checks ?? realChecks;
   const empty: InitResult = { completed: false, rules: 0, decisions: 0, includedRepos: [] };
 
-  io.print("personify init");
-  io.print();
-
-  // 1. Detect
+  // 1. Prerequisites, and which agents are here (directory listings only)
+  io.print("Step 1 of 5 · Check your setup");
+  if (!nodeCheck(io, checks.nodeVersion)) return empty;
   const detection = await detect(env);
-  for (const l of renderDetection(detection, env)) io.print(l);
-  const anyAgent = Object.values(detection.agents).some(Boolean);
-  if (!anyAgent) {
-    io.print();
+  for (const l of renderDetection(detection)) io.print(l);
+  if (!Object.values(detection.agents).some(Boolean)) {
     io.print("  No supported agent found (Claude Code, Cursor, Codex). Install one, then run `personify init` again.");
     return empty;
+  }
+  let llm: LlmClient | undefined;
+  let cfg: LocalLlmConfig | undefined;
+  if (deps.llm) llm = deps.llm();
+  else {
+    const model = await modelCheck(io, env, checks, yes);
+    if (!model) {
+      io.print("  Setup stopped. Nothing was read or changed. Run `personify init` again when the model works.");
+      return empty;
+    }
+    ({ llm, cfg } = model);
   }
   io.print();
 
   // 2. Consent + repos (the audit log is only created once something is actually read)
   const audit = createAuditLog({ path: env.auditPath });
-  const consent = await consentStep(io, detection.repos, env);
+  const consent = await consentStep(io, detection.repos, env, yes);
   if (!consent.consented) return empty;
-  io.print();
-
-  // 3. Scan
-  io.print("Step 3/7  Learn from your history");
-  let llm: LlmClient | undefined;
-  if (consent.includedRepos.length > 0) {
-    llm = deps.llm ? deps.llm() : await localModelStep(io, env, deps.probe);
-    if (!deps.llm) io.print();
+  if (cfg) {
+    try {
+      saveLocalLlmConfig(cfg, { dir: env.personifyDir });
+    } catch {
+      /* settings not saved; this run still uses the model */
+    }
   }
-  const scanned = await scan({ env, audit, detection, includedRepos: consent.includedRepos, ...(llm ? { llm } : {}) });
-  for (const l of renderScan(scanned)) io.print(l);
   io.print();
 
-  // 4. Review rules + pushback
-  io.print("Step 4/7  What I learned");
-  for (const l of renderPushback(pushbackPatterns(scanned.decisions))) io.print(l);
-  io.print();
-  const rules = await reviewRules(io, scanned.rules);
-  io.print();
+  // 3. What it learned
+  io.print("Step 3 of 5 · What it learned");
+  if (consent.includedRepos.length > 0) io.print("  Reading your history...");
+  const scanned = await scan({ env, audit, detection, includedRepos: consent.includedRepos, ...(llm ? { llm } : {}) });
+  io.print(`  ${learnedSentence(scanned.decisions, scanned.stats.sessionsWithDecisions)}`);
+  for (const l of ruleSentences(scanned.rules)) io.print(l);
+  if (scanned.rulesSkippedReason === "no_llm") io.print("  No model was ready, so it could not write rules from what you said. Run `personify init` again once it is.");
 
   const store = (deps.openStore ?? openStore)(env.dbPath);
   try {
-    persistLearned(store, scanned.decisions, rules);
-
-    // 5. Red lines
-    const redLines = await redLinesStep(io);
-    store.saveSettings(buildSettings(store.getSettings(USER_ID), redLines, consent.includedRepos));
+    persistLearned(store, scanned.decisions, scanned.rules);
     ensureShadowMode(store);
+    const existing = store.getSettings(USER_ID);
+    store.saveSettings(buildSettings(existing, existing?.redLines ?? [], consent.includedRepos));
+    // Past answers start the score (and calibration) on day one.
+    if (deps.replay) await deps.replay(store);
+    else await tryOnHistory(store, env, llm, io);
+    io.print(replaySentence(readRecords(env.personifyDir)));
     io.print();
 
-    // 5a. One dial per category, pre-filled from your agent settings and how you run your sessions
-    const perms = readAgentPermissions(env, consent.includedRepos, audit);
-    saveNeverRules(store, perms.never);
-    const history = await loadHistory(env, consent.includedRepos).catch(() => []);
-    await trustStep(io, store, proposeTrust(perms, history));
+    // 4. Red lines
+    const redLines = await redLinesStep(io, { ...(existing ? { current: existing.redLines } : {}), yes });
+    store.saveSettings(buildSettings(store.getSettings(USER_ID), redLines, consent.includedRepos));
+    // What your agent settings already allow or refuse. Only read when you chose something to read.
+    if (consent.includedRepos.length > 0) {
+      const perms = readAgentPermissions(env, consent.includedRepos, audit);
+      saveNeverRules(store, perms.never);
+      const history = await loadHistory(env, consent.includedRepos).catch(() => []);
+      for (const l of await applyTrust(store, proposeTrust(perms, history))) io.print(l);
+    }
     io.print();
 
-    // 5b. Replay history through the local decider (calibration and promotion numbers from day one)
-    const replayed = deps.replay ? await deps.replay(store) : await defaultReplay(store, env, llm, io);
-    if (replayed) for (const l of renderReplay(replayed)) io.print(l);
+    // 5. Connect
+    const connect = await connectStep(io, env, { claude_code: detection.agents.claudeCode, cursor: detection.agents.cursor, codex: detection.agents.codex }, daemon, deps.pathVar, deps.loginItem, yes);
     io.print();
 
-    // 6. Connect
-    const connect = await connectStep(io, env, { claude_code: detection.agents.claudeCode, cursor: detection.agents.cursor, codex: detection.agents.codex }, daemon, deps.pathVar, deps.loginItem);
-    io.print();
-
-    // 7. Done
-    for (const l of doneScreen(connect)) io.print(l);
-    return { completed: true, connect, rules: rules.length, decisions: scanned.decisions.length, includedRepos: consent.includedRepos };
+    const gates = gatesFor(trustLevel(store, "ask_or_proceed"));
+    const status = promotionStatus(readRecords(env.personifyDir), "ask_or_proceed", gates);
+    for (const l of doneScreen({ connect, needed: status.ready ? "It is ready to help now." : neededSentence(status, gates) })) io.print(l);
+    return { completed: true, connect, rules: scanned.rules.length, decisions: scanned.decisions.length, includedRepos: consent.includedRepos };
   } finally {
     store.close();
   }

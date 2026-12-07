@@ -39,6 +39,22 @@ export function setTrustLevel(store: Store, t: TrustSetting): void {
 }
 
 /**
+ * What init does with the proposals: keep your own earlier choices, apply the rest, and say which
+ * kinds start with a different bar. No question; `personify trust` changes any of it.
+ */
+export async function applyTrust(store: Store, proposed: TrustSetting[]): Promise<string[]> {
+  await trustStep({ print: () => {}, ask: async () => "", confirm: async () => false, eof: () => true, close: () => {} }, store, proposed);
+  const rows = store.listTrust().filter((t) => t.level !== "ask");
+  if (rows.length === 0) return [];
+  const words: Record<TrustLevel, string> = { auto: "can be ready sooner", ask: "", always_me: "always left to you" };
+  return [
+    "  From your agent settings:",
+    ...rows.map((r) => `    · ${LABEL[r.category] ?? r.category}${r.repo ? ` in ${r.repo}` : ""}: ${words[r.level]}`),
+    "  Change any of these with `personify trust`.",
+  ];
+}
+
+/**
  * The init step: one dial per category, pre-filled from what was found. Your own earlier choices
  * are kept. Saves every row, including per-repo ones.
  */

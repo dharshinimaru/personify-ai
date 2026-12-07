@@ -27,7 +27,7 @@ describe("detect (counts only)", () => {
     expect(d.claudeTranscripts).toBe(4);
     expect(d.repos.map((r) => [r.name, r.transcripts])).toEqual([["my-alpha", 2], ["beta", 1]]);
     expect(d.otherTranscripts).toBe(1);
-    expect(renderDetection(d, env).join("\n")).toContain("my-alpha");
+    expect(renderDetection(d).join("\n")).toContain("Agents found: Claude Code (4 past sessions), Cursor");
   });
 
   it("never opens a transcript file (works even when they are unreadable)", async () => {

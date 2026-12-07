@@ -8,6 +8,8 @@ import { createInterface, type Interface } from "node:readline";
 export interface Prompter {
   print(line?: string): void;
   ask(question: string): Promise<string>;
+  /** True once input has ended: stop re-asking. */
+  eof(): boolean;
   /** y/N (default no) unless `defaultYes`. */
   confirm(question: string, defaultYes?: boolean): Promise<boolean>;
   close(): void;
@@ -62,14 +64,19 @@ function makePrompter(
   read: (q: string) => Promise<string | null>,
   close: () => void,
 ): Prompter {
+  let ended = false;
   return {
     print: (l = "") => print(l),
     async ask(q) {
-      return ((await read(q + " ")) ?? "").trim();
+      const a = await read(q + " ");
+      if (a === null) ended = true;
+      return (a ?? "").trim();
     },
+    eof: () => ended,
     async confirm(q, defaultYes = false) {
-      const a = (await read(`${q} ${defaultYes ? "[Y/n]" : "[y/N]"} `))?.trim().toLowerCase();
-      if (!a) return defaultYes && a !== null;
+      const a = (await read(`${q} ${defaultYes ? "[Y/n]" : "[y/N]"} `))?.trim().toLowerCase(); // undefined = input ended
+      if (a === undefined) ended = true;
+      if (!a) return defaultYes && a !== undefined;
       return a === "y" || a === "yes";
     },
     close,
