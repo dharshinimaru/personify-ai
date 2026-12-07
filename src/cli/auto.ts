@@ -3,7 +3,7 @@
  *
  *   personify auto                  readiness per type (from <.personify>/permission-log.jsonl)
  *   personify auto on <type>        answer that type for you; only once it is READY
- *   personify auto off <type>|--all back to asking you
+ *   personify auto off [<type>]     back to asking you (everything, with no type)
  *
  * <type> is a permission type, or one of the behaviours (done_ness, question:<category>,
  * objection:<category>), which also take `--repo <name>` to switch one repo only.
@@ -76,9 +76,11 @@ export function autoStatusLines(env: CliEnv): string[] {
 export function autoCommand(args: string[], env: CliEnv): { lines: string[]; code: number } {
   const at = args.indexOf("--repo");
   const repo = at >= 0 ? args[at + 1] : undefined;
-  const [sub, target] = at >= 0 ? args.filter((_, i) => i !== at && i !== at + 1) : args;
+  const [sub, named] = at >= 0 ? args.filter((_, i) => i !== at && i !== at + 1) : args;
+  // Turning off is the safe direction, so a bare `auto off` turns everything off.
+  const target = sub === "off" && !named && at < 0 ? "--all" : named;
   if (!sub || sub === "status") return { lines: autoStatusLines(env), code: 0 };
-  const usage = { lines: [`usage: personify auto [on <type> [--repo <name>]|off <type>|off --all]`, `  types: ${[...DECISION_TYPES.map(autoName), ...BEHAVIOUR_KEYS].join(", ")}`], code: 1 };
+  const usage = { lines: [`usage: personify auto [on <type> [--repo <name>]|off [<type>]]`, `  types: ${[...DECISION_TYPES.map(autoName), ...BEHAVIOUR_KEYS].join(", ")}`], code: 1 };
   const behaviour = target && parseBehaviourKey(target) ? target : undefined;
   if ((sub !== "on" && sub !== "off") || (at >= 0 && (!repo || target === "--all"))) return usage;
   if (!existsSync(env.dbPath)) return { lines: ["Nothing here yet. Run `personify init`."], code: 1 };
@@ -146,7 +148,7 @@ function behaviourSwitch(store: Store, sub: "on" | "off", name: string, repo?: s
   store.setBehaviourMode(name, repo ?? "", "auto");
   return {
     lines: [
-      `On: ${what} (right ${s.rightWhenActing} of ${s.wouldAct} times it would have acted; calibration error ${s.ece?.toFixed(3) ?? "n/a"}).`,
+      `On: ${what} (right ${s.rightWhenActing} of ${s.wouldAct} times it was sure; calibration error ${s.ece?.toFixed(3) ?? "n/a"}).`,
       "Your red lines, credential access and destructive actions still ask you. Reverse one of its calls and it turns itself off.",
       `Turn off any time: personify auto off ${name}${repo ? ` --repo ${repo}` : ""}`,
     ],

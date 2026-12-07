@@ -1,0 +1,15 @@
+import { describe, expect, it } from "vitest";
+import { PROMOTION, readyNotice, type TypeStatus } from "../src/daemon/autoAnswer.js";
+import { firstAnswerNotice } from "../src/daemon/firstAnswer.js";
+
+describe("notifications", () => {
+  it("ready: how many in a row it matched, and the command", () => {
+    const s = { type: "ask_or_proceed", streak: PROMOTION.cleanTail } as TypeStatus;
+    expect(readyNotice(s)).toBe("It matched your last 10 answers. Turn it on: personify auto on ask_or_proceed");
+  });
+
+  it("first answer: what it answered, why, and how to undo", () => {
+    expect(firstAnswerNotice("Bash: npm test", 12, 12)).toBe("Personify answered npm test for you (you approved this 12 of 12 times). Undo with personify auto off.");
+    expect(firstAnswerNotice("Edit: src/a.ts", 0, 0)).toBe("Personify answered Edit src/a.ts for you. Undo with personify auto off.");
+  });
+});

@@ -202,6 +202,8 @@ export interface TypeStatus {
   autoUndone: number;
   /** Shadow records from live prompts (not replayed history). */
   liveShadow: number;
+  /** The newest answers in a row where it would have answered and matched you. */
+  streak: number;
   /** Calibration error over the same window; null with no records. */
   ece: number | null;
 }
@@ -231,7 +233,7 @@ export function promotionStatus(
   const missing: string[] = [];
   if (NEVER_AUTO.has(type)) missing.push("this type always asks you");
   if (shadow.length < gates.minLabelled) missing.push(`${gates.minLabelled - shadow.length} more answered prompts`);
-  if (wa.length < gates.minWouldAct) missing.push(`${gates.minWouldAct - wa.length} more cases where it would act`);
+  if (wa.length < gates.minWouldAct) missing.push(`${gates.minWouldAct - wa.length} more cases it is sure enough to answer`);
   if (precision !== null && precision < gates.minPrecision) missing.push(`accuracy ${Math.round(precision * 100)}% (needs ${gates.minPrecision * 100}%)`);
   if (recentMisses > 0) missing.push(`${recentMisses} recent miss${recentMisses === 1 ? "" : "es"}`);
   if (lastUndo !== null && tail.length < gates.cleanTail) missing.push(`${gates.cleanTail - tail.length} clean cases since you last undid an answer`);
@@ -242,8 +244,10 @@ export function promotionStatus(
   if (checkCalibration && shadow.length >= gates.minLabelled && error !== null && error >= MAX_ECE) {
     missing.push(`calibration error ${error.toFixed(3)} (needs under ${MAX_ECE})`);
   }
+  let streak = 0;
+  while (streak < wa.length && wa[wa.length - 1 - streak]!.outcome === "accepted") streak++;
   return {
-    type, ece: error, labelled: shadow.length, wouldAct: wa.length, rightWhenActing: right, precision, recentMisses,
+    type, streak, ece: error, labelled: shadow.length, wouldAct: wa.length, rightWhenActing: right, precision, recentMisses,
     ready: missing.length === 0, missing, autoUndone: undone.length, liveShadow: live.length,
   };
 }
@@ -290,8 +294,17 @@ export function setMode(store: AutonomyStore, type: DecisionType, mode: Autonomy
   store.upsertAutonomy({ ...(prev ?? { decisionType: type, sampleSize }), decisionType: type, mode, sampleSize: prev?.sampleSize ?? sampleSize });
 }
 
-/** Types that are READY, still in shadow, and not yet offered. Marks them offered. */
-export function takeNewOffers(dir: string, store: AutonomyStore, records: PermissionRecord[]): TypeStatus[] {
+export const READY_TITLE = "Personify is ready";
+export const readyNotice = (s: TypeStatus): string => `It matched your last ${s.streak} answers. Turn it on: personify auto on ${autoName(s.type)}`;
+
+/** Types that are READY, still only watched, and not yet offered. Marks them offered. */
+export function takeNewOffers(
+  dir: string,
+  store: AutonomyStore,
+  records: PermissionRecord[],
+  /** The bar for a type (lower where your agent settings already allow it). */
+  gates: (type: DecisionType) => Gates = () => PROMOTION,
+): TypeStatus[] {
   const path = join(dir, OFFERS_FILE);
   let offered: Record<string, string> = {};
   try {
@@ -299,7 +312,7 @@ export function takeNewOffers(dir: string, store: AutonomyStore, records: Permis
   } catch {
     offered = {};
   }
-  const fresh = allStatuses(records).filter((s) => s.ready && modeOf(store, s.type) === "shadow" && !offered[s.type]);
+  const fresh = [...new Set(records.map((r) => r.type))].sort().map((t) => promotionStatus(records, t, gates(t))).filter((s) => s.ready && modeOf(store, s.type) === "shadow" && !offered[s.type]);
   if (fresh.length) {
     for (const s of fresh) offered[s.type] = new Date().toISOString();
     mkdirSync(dir, { recursive: true, mode: 0o700 });

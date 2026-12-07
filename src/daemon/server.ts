@@ -19,12 +19,13 @@ import { normalize as normalizeCursor } from "./normalize/cursor.js";
 import { format as formatCursor } from "./format/cursor.js";
 import { acquirePidfile, removePidfile } from "./lifecycle.js";
 import { defaultNotifier, escalate, type Notifier } from "./escalate.js";
-import { clearOffer, modeOf, neverAutoReason, permissionType, readRecords, readyLine, setMode, takeNewOffers, TYPE_LABEL, type PermissionRecord } from "./autoAnswer.js";
+import { clearOffer, modeOf, neverAutoReason, permissionType, readRecords, READY_TITLE, readyNotice, setMode, takeNewOffers, TYPE_LABEL, type PermissionRecord } from "./autoAnswer.js";
 import { awaySince, holdWhileAway, noteUser, type Stretch } from "./away.js";
 import { awaySummary, isEmpty, oneLine, renderAway } from "./awayReport.js";
 import { userName } from "../engine/localLlm.js";
 import { askedFor } from "./agentRules.js";
-import { trustLevel } from "./trust.js";
+import { gatesFor, trustLevel } from "./trust.js";
+import { notifyFirstAnswer } from "./firstAnswer.js";
 import { repoFromCwd } from "../engine/repoScope.js";
 import { buildReinjectContext } from "./contextKeeper.js";
 import { loadDogfood, type Dogfood } from "./dogfood.js";
@@ -293,6 +294,7 @@ export async function handleEvent(
         asked = true;
         if (await deps.dogfood.answerPermission(event, req.payload)) {
           deps.log?.(`auto-answered permission type=${autoType}`);
+          notifyFirstAnswer(store!, deps.dogfood.logDir, event, deps.notifier ?? defaultNotifier, deps.log);
           return formatClaudeCode(req.nativeEvent, { action: "answer", answer: "allow", decisionId: "auto" });
         }
       }
@@ -336,10 +338,10 @@ export function onPermissionRecord(rec: PermissionRecord, dir: string | null, st
       return;
     }
     if (rec.live) return;
-    for (const s of takeNewOffers(dir, store, readRecords(dir))) {
+    for (const s of takeNewOffers(dir, store, readRecords(dir), (t) => gatesFor(trustLevel(store, t)))) {
       if (trustLevel(store, s.type) === "always_me") continue;
       log?.(`auto offer type=${s.type}`);
-      if (desktop) void notifier.desktop("personify can answer for you", readyLine(s).replace(/`/g, "")).catch(() => undefined);
+      if (desktop) void notifier.desktop(READY_TITLE, readyNotice(s)).catch(() => undefined);
     }
   } catch {
     log?.("auto: record hook failed");
