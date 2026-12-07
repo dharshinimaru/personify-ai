@@ -1,4 +1,5 @@
 /** The first lines of `personify status`: for each thing that can be turned on, where it stands. */
+import { answeredThisWeek } from "../daemon/firstAnswer.js";
 import { leadType } from "./progress.js";
 import { autoName, NEVER_AUTO, promotionStatus, readRecords, TYPE_LABEL, type Gates, type TypeStatus } from "../daemon/autoAnswer.js";
 import type { Store } from "../daemon/store.js";
@@ -63,7 +64,7 @@ function permissionBlock(dir: string, store: Store, types: DecisionType[], now: 
     const week = records.filter((r) => r.auto && now - Date.parse(r.ts) < WEEK_MS);
     const where = auto.size > 0 ? "" : ` (in ${[...new Set(inRepos.map((m) => m.repo))].join(", ")})`;
     return [
-      row(title, `ON · answered ${week.length} for you this week · ${week.filter((r) => r.outcome !== "accepted").length} undone${where}`),
+      row(title, `ON · answered ${Math.max(week.length, answeredThisWeek(store, now).length)} for you this week · ${week.filter((r) => r.outcome !== "accepted").length} undone${where}`),
       `${indent}Turn off any time: personify auto off`,
       ...readyLines,
     ];

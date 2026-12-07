@@ -25,7 +25,7 @@ import { awaySummary, isEmpty, oneLine, renderAway } from "./awayReport.js";
 import { userName } from "../engine/localLlm.js";
 import { askedFor } from "./agentRules.js";
 import { gatesFor, trustLevel } from "./trust.js";
-import { notifyFirstAnswer } from "./firstAnswer.js";
+import { noteAnswered, notifyFirstAnswer } from "./firstAnswer.js";
 import { repoFromCwd } from "../engine/repoScope.js";
 import { buildReinjectContext } from "./contextKeeper.js";
 import { loadDogfood, type Dogfood } from "./dogfood.js";
@@ -294,6 +294,7 @@ export async function handleEvent(
         asked = true;
         if (await deps.dogfood.answerPermission(event, req.payload)) {
           deps.log?.(`auto-answered permission type=${autoType}`);
+          noteAnswered(store!);
           notifyFirstAnswer(store!, deps.dogfood.logDir, event, deps.notifier ?? defaultNotifier, deps.log);
           return formatClaudeCode(req.nativeEvent, { action: "answer", answer: "allow", decisionId: "auto" });
         }
