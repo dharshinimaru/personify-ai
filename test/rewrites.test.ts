@@ -23,6 +23,26 @@ const userEdit = (file: string) => line("attachment", { attachment: { type: "edi
 
 const transcript = [human("add pagination"), ...["orders", "signup", "health"].flatMap((f) => [edit(`src/api/${f}.ts`), userEdit(`src/api/${f}.ts`), human("continue")]), edit("src/price.ts"), userEdit("src/price.ts"), userEdit("src/price.ts"), userEdit("README.md")].join("\n");
 
+const bash = (command: string) => line("assistant", { message: { role: "assistant", content: [{ type: "tool_use", id: `t${n}`, name: "Bash", input: { command } }] } });
+
+describe("file changes the agent made itself", () => {
+  const theirs = (lines: string[]) => parseTranscriptText(lines.join("\n")).filter((t) => t.userEdited !== undefined).length;
+
+  it("are not the user's edits when a command did it", () => {
+    // the note follows a command
+    expect(theirs([human("go"), edit("a.ts"), bash("npm run format"), userEdit("a.ts")])).toBe(0);
+    // a command since the edit names the file, even a turn earlier
+    expect(theirs([human("go"), edit("src/a.ts"), bash("sed -i '' s/x/y/ src/a.ts"), edit("b.ts"), human("next"), userEdit("src/a.ts")])).toBe(0);
+    expect(sessionsFromTranscript([human("go"), edit("a.ts"), bash("npm run format"), userEdit("a.ts")].join("\n"))[0]!.userEditedAfterAgent).toBe(0);
+  });
+
+  it("still count when no command can explain them", () => {
+    expect(theirs([human("go"), edit("a.ts"), bash("npm test"), human("next"), userEdit("a.ts")])).toBe(1);
+    // an earlier command naming the file, before the agent's latest edit of it, explains nothing
+    expect(theirs([human("go"), edit("a.ts"), bash("cat a.ts"), edit("a.ts"), userEdit("a.ts")])).toBe(1);
+  });
+});
+
 describe("the user's own edits", () => {
   const ds = extractDecisions(parseTranscriptText(transcript));
   const rewrites = ds.filter((d) => d.signal === "edit");

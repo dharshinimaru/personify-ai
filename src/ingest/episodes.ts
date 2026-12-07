@@ -72,22 +72,19 @@ function parseAnswers(content: string): { q: string; a: string }[] {
   return out;
 }
 
-/** Modes and outside-the-agent file changes, which the turn parser drops. */
-function extras(text: string, editedByAgent: Set<string>): { modes: string[]; changed: number } {
+/** Permission modes, which the turn parser drops. */
+function modesIn(text: string): string[] {
   const modes = new Set<string>();
-  const changed = new Set<string>();
   for (const line of text.split("\n")) {
-    if (!line.includes('"permissionMode"') && !line.includes('"edited_text_file"')) continue;
+    if (!line.includes('"permissionMode"')) continue;
     try {
-      const o = JSON.parse(line) as { permissionMode?: unknown; attachment?: { type?: unknown; filename?: unknown } };
+      const o = JSON.parse(line) as { permissionMode?: unknown };
       if (typeof o.permissionMode === "string") modes.add(o.permissionMode);
-      const a = o.attachment;
-      if (a?.type === "edited_text_file" && typeof a.filename === "string" && editedByAgent.has(a.filename)) changed.add(a.filename);
     } catch {
       /* torn line */
     }
   }
-  return { modes: [...modes], changed: changed.size };
+  return [...modes];
 }
 
 /** One transcript file's text -> its sessions as episodes. */
@@ -99,6 +96,8 @@ export function sessionsFromTranscript(text: string): SessionHistory[] {
     else bySession.set(t.sessionId, [t]);
   }
   const edited = new Set<string>();
+  /** Files the user changed after the agent had edited them. */
+  const changed = new Set<string>();
   const out: SessionHistory[] = [];
   for (const [sessionId, turns] of bySession) {
     const episodes: Episode[] = [];
@@ -110,6 +109,7 @@ export function sessionsFromTranscript(text: string): SessionHistory[] {
     const editedIn = new Map<string, Episode>();
     for (const t of turns) {
       if (t.userEdited !== undefined) {
+        if (edited.has(t.userEdited)) changed.add(t.userEdited);
         const ep = editedIn.get(t.userEdited);
         if (ep) (ep.rewritten ??= []).push(t.userEdited);
         editedIn.delete(t.userEdited);
@@ -159,9 +159,8 @@ export function sessionsFromTranscript(text: string): SessionHistory[] {
     out.push({ sessionId, repo: episodes[0]!.repo, episodes, userTimes, modes: [], userEditedAfterAgent: 0 });
   }
   if (out.length > 0) {
-    const x = extras(text, edited);
-    out[0]!.modes = x.modes;
-    out[0]!.userEditedAfterAgent = x.changed;
+    out[0]!.modes = modesIn(text);
+    out[0]!.userEditedAfterAgent = changed.size;
   }
   return out;
 }

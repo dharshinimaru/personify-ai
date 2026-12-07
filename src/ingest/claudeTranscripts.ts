@@ -194,6 +194,38 @@ function parseLine(line: string, maxResult = 600): ParsedTurn | null {
   };
 }
 
+const AGENT_EDITS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
+
+/**
+ * The harness notes "file changed outside the edit tools" for ANY such change, and most are the
+ * agent's own shell commands (sed, a script, git, a formatter). A note counts as the user's edit
+ * only when the agent's last tool call was not a command, and no command it ran since it edited the
+ * file names that file.
+ */
+function dropAgentOwnChanges(turns: ParsedTurn[]): ParsedTurn[] {
+  const lastTool = new Map<string, string>();
+  /** session + file -> commands run since the agent edited it. */
+  const since = new Map<string, string[]>();
+  return turns.filter((t) => {
+    if (t.userEdited !== undefined) {
+      const commands = since.get(`${t.sessionId}\n${t.userEdited}`);
+      if (lastTool.get(t.sessionId) === "Bash") return false;
+      return !commands?.some((c) => c.includes(basename(t.userEdited!)));
+    }
+    if (t.isHuman) lastTool.delete(t.sessionId);
+    for (const u of t.toolUses) {
+      lastTool.set(t.sessionId, u.name);
+      const input = (u.input ?? {}) as Record<string, unknown>;
+      if (u.name === "Bash" && typeof input.command === "string") {
+        for (const [key, commands] of since) if (key.startsWith(`${t.sessionId}\n`)) commands.push(input.command);
+      } else if (AGENT_EDITS.has(u.name) && typeof input.file_path === "string") {
+        since.set(`${t.sessionId}\n${input.file_path}`, []);
+      }
+    }
+    return true;
+  });
+}
+
 export function parseTranscriptText(text: string, opts: ParseOptions = {}): ParsedTurn[] {
   const maxResult = opts.maxToolResultChars ?? 600;
   const turns: ParsedTurn[] = [];
@@ -206,7 +238,7 @@ export function parseTranscriptText(text: string, opts: ParseOptions = {}): Pars
   } catch {
     // tolerate anything
   }
-  return turns;
+  return dropAgentOwnChanges(turns);
 }
 
 export async function parseTranscriptFile(path: string, opts: ParseOptions = {}): Promise<ParsedTurn[]> {
