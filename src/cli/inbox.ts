@@ -49,6 +49,15 @@ export function inboxLines(env: CliEnv): string[] {
       .sort((a, b) => (a.ts < b.ts ? 1 : -1))
       .map(shadowLine)
       .filter((l): l is string => l !== null);
+    // What was queued for you comes first.
+    const queued = store.listInbox({ status: "open" }).filter((r) => r.kind === "held" || r.kind === "question").sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    const held = queued.filter((r) => r.kind === "held");
+    if (held.length) {
+      const items = held.slice(0, LIMIT).map((r) => `${when(r.createdAt)}  ${r.what ? `${short(r.what, 90)} — ` : ""}${short(r.question, 90)}${r.repo ? ` (${r.repo})` : ""}`);
+      lines.push(...section("Held while you were away (nothing here was run)", items, held.length), "    Tell the agent what you want done, then `personify inbox clear`.", "");
+    }
+    const asked = queued.filter((r) => r.kind === "question");
+    if (asked.length) lines.push(...section("Questions the agent asked you", asked.slice(0, LIMIT).map((r) => `${when(r.createdAt)}  ${short(r.question, 100)}`), asked.length), "");
     lines.push(...section("Waiting for you", waiting.slice(0, LIMIT).map((d) => `${when(d.timestamp)}  ${d.type.replace(/_/g, " ")}: ${short(d.proposed)}`), waiting.length));
     lines.push("", ...section("Answered for you", auto.slice(0, LIMIT).map(fmt), auto.length));
     lines.push("", ...section("Would have answered (shadow mode, nothing was done)", shadow.slice(0, LIMIT), shadow.length));
@@ -62,4 +71,17 @@ export function inboxLines(env: CliEnv): string[] {
     store.close();
   }
   return lines;
+}
+
+/** Empties the held and question queue. Nothing is run; this only marks it read. */
+export function clearInbox(env: CliEnv): string[] {
+  if (!existsSync(env.dbPath)) return ["Nothing here yet. Run `personify init`."];
+  const store = openStore(env.dbPath);
+  try {
+    const open = store.listInbox({ status: "open" }).filter((r) => r.kind === "held" || r.kind === "question");
+    for (const r of open) store.resolveInbox(r.id, "dismissed");
+    return [open.length ? `Cleared ${open.length} item${open.length === 1 ? "" : "s"}.` : "Nothing to clear."];
+  } finally {
+    store.close();
+  }
 }

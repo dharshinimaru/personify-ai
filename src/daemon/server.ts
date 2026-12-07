@@ -20,6 +20,9 @@ import { format as formatCursor } from "./format/cursor.js";
 import { acquirePidfile, removePidfile } from "./lifecycle.js";
 import { defaultNotifier, escalate, type Notifier } from "./escalate.js";
 import { clearOffer, modeOf, neverAutoReason, permissionType, readRecords, readyLine, setMode, takeNewOffers, TYPE_LABEL, type PermissionRecord } from "./autoAnswer.js";
+import { awaySince, holdWhileAway, noteUser, type Stretch } from "./away.js";
+import { awaySummary, isEmpty, oneLine, renderAway } from "./awayReport.js";
+import { userName } from "../engine/localLlm.js";
 import { buildReinjectContext } from "./contextKeeper.js";
 import { loadDogfood, type Dogfood } from "./dogfood.js";
 import {
@@ -92,6 +95,8 @@ async function decide(
   req: EventRequest,
   deps: HandleDeps,
   store: Store | undefined,
+  /** The caller escalates itself (Claude Code, where away mode may hold the action instead). */
+  deferEscalation = false,
 ): Promise<HookAction> {
   const action = await runEngine(
     deps.engine ?? stubHandle,
@@ -101,7 +106,7 @@ async function decide(
     deps.timeouts ?? DEFAULT_TIMEOUTS,
     (reason) => deps.log?.(`engine ${reason} event=${req.nativeEvent} kind=${event.kind}`),
   );
-  if (action.action === "escalate") {
+  if (action.action === "escalate" && !deferEscalation) {
     // Inbox row is written synchronously; notifications run in the background.
     void escalate(action, event, store, { notifier: deps.notifier, log: deps.log }, { nativeEvent: req.nativeEvent, raw: req.payload });
   }
@@ -191,6 +196,52 @@ export function autoCandidate(event: AgentEvent, payload: unknown, store: Store 
   }
 }
 
+const NOTIFIED = "away_notified_for";
+
+/** A message or an answer from you. Returns the away stretch it ends, if any. */
+function userSpoke(store: Store | undefined, event: AgentEvent): Stretch | undefined {
+  try {
+    if (!store) return undefined;
+    const answered = event.kind === "post_tool" && event.tool?.name === "AskUserQuestion" && !event.toolFailed;
+    return event.kind === "prompt_submit" || answered ? noteUser(store, event.timestamp) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function holdable(store: Store | undefined, event: AgentEvent): boolean {
+  try {
+    return !!store && store.getKv("away_mode") === "on" && awaySince(store, new Date(event.timestamp)) !== undefined;
+  } catch {
+    return false;
+  }
+}
+
+/** The summary shown with your first message back, or undefined when nothing happened. */
+function summaryFor(store: Store, deps: HandleDeps, stretch: Stretch): string | undefined {
+  try {
+    const s = awaySummary(store, deps.dogfood?.logDir ?? null, stretch.from, stretch.to);
+    return isEmpty(s) ? undefined : ["Personify, while you were away:", ...renderAway(s, 8), "  Full list: personify report"].join("\n");
+  } catch {
+    return undefined;
+  }
+}
+
+/** One desktop notification per away stretch, once the agent finishes or goes quiet. Best-effort. */
+function notifyAway(store: Store | undefined, deps: HandleDeps, event: AgentEvent): void {
+  try {
+    if (!store || store.getSettings(LOCAL_USER)?.escalation.desktop === false) return;
+    const since = awaySince(store, new Date(event.timestamp));
+    if (!since || store.getKv(NOTIFIED) === since) return;
+    const s = awaySummary(store, deps.dogfood?.logDir ?? null, since, event.timestamp);
+    if (isEmpty(s)) return;
+    store.setKv(NOTIFIED, since);
+    void (deps.notifier ?? defaultNotifier).desktop("personify: while you were away", `${oneLine(s)} Run: personify report`).catch(() => undefined);
+  } catch {
+    deps.log?.("away: notification failed");
+  }
+}
+
 /** Never throws; any failure yields an allow no-op. */
 export async function handleEvent(
   req: EventRequest,
@@ -213,26 +264,37 @@ export async function handleEvent(
     } catch {
       // storage failure must not affect the response
     }
+    const ended = userSpoke(store, event);
+    const back = ended && event.kind === "prompt_submit" ? summaryFor(store!, deps, ended) : undefined;
     const autoType = autoCandidate(event, req.payload, store, deps);
+    // A prompt away mode will deny must not be observed: the denial is not your "no".
+    const mayHold = (): boolean => holdable(store, event);
     try {
-      if (!autoType) deps.dogfood?.observe(event, req.payload, req.nativeEvent); // sync, detached, fail-open
+      if (!autoType && !(event.kind === "permission_request" && mayHold())) deps.dogfood?.observe(event, req.payload, req.nativeEvent); // sync, detached, fail-open
     } catch {
       // dogfooding must never affect the hook
     }
     const p = req.payload as Record<string, unknown> | null;
     const stopHookActive = p?.stop_hook_active === true;
     const started = Date.now();
-    const action = await decide(event, req, deps, store);
+    let action = await decide(event, req, deps, store, true);
     if (autoType && deps.dogfood) {
       if (action.action === "allow" && Date.now() - started < AUTO_BUDGET_MS) {
         if (await deps.dogfood.answerPermission(event, req.payload)) {
           deps.log?.(`auto-answered permission type=${autoType}`);
           return formatClaudeCode(req.nativeEvent, { action: "answer", answer: "allow", decisionId: "auto" });
         }
-      } else {
-        deps.dogfood.observe(event, req.payload, req.nativeEvent); // shown as usual: still learn from it
       }
     }
+    const held = holdWhileAway(store, event, req.payload, action, userName);
+    if (held) action = held;
+    else {
+      // Shown as usual: still learn from it.
+      if (autoType && !(action.action === "allow" && Date.now() - started < AUTO_BUDGET_MS)) deps.dogfood?.observe(event, req.payload, req.nativeEvent);
+      if (action.action === "escalate") void escalate(action, event, store, { notifier: deps.notifier, log: deps.log }, { nativeEvent: req.nativeEvent, raw: req.payload });
+    }
+    if (back && action.action === "allow") action = { action: "inform", message: back };
+    if ((event.kind === "stop" || event.kind === "notification") && action.action === "allow") notifyAway(store, deps, event);
     return formatClaudeCode(req.nativeEvent, action, { stopHookActive });
   } catch {
     return NOOP;

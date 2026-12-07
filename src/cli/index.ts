@@ -23,13 +23,17 @@ import { replayCommand } from "./replayCmd.js";
 import { readlinePrompter } from "./io.js";
 import { confirmRule, listRulesLines } from "./rulesCmd.js";
 import { statusLines } from "./status.js";
+import { awayCommand, reportCommand } from "./away.js";
+import { clearInbox } from "./inbox.js";
 import { saveUserName, userName } from "../engine/localLlm.js";
 
 const COMMANDS: Record<string, string> = {
   init: "detect agents, consent, learn from history, review rules, red lines, connect hooks",
   status: "what I've learned, what's connected, mode per decision type",
   rules: "list rules (id, strength, scope, active); `rules confirm <id>` to confirm one",
-  inbox: "decisions made for you, escalations, drift caught",
+  inbox: "what's held for you, decisions made for you, drift caught; `inbox clear` empties the held list",
+  report: "what happened while you were away: decided as you, needs you, caught (`--hours N`)",
+  away: "`away on|off`: while you're away, deny and queue what needs you so the agent keeps going (default off)",
   forget: "delete one rule (`forget <id>`), one repo's decisions and rules (`forget --repo <name>`), or `forget --all [--yes]` to wipe everything",
   auto: "what personify could decide for you; `auto on <type>` / `auto off <type>`",
   replay: "score your newest past permission prompts with the local model (rules from the older 70% only)",
@@ -117,8 +121,18 @@ export async function main(argv: string[]): Promise<number> {
       return r.code;
     }
     case "inbox":
-      print(inboxLines(env));
+      print(rest[0] === "clear" ? clearInbox(env) : inboxLines(env));
       return 0;
+    case "away": {
+      const r = awayCommand(rest, env);
+      print(r.lines);
+      return r.code;
+    }
+    case "report": {
+      const r = reportCommand(rest, env);
+      print(r.lines);
+      return r.code;
+    }
     case "disconnect": {
       console.log("personify disconnect\n");
       const r = await disconnect(env, undefined, realLoginItem);
