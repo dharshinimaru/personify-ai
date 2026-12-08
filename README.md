@@ -2,9 +2,28 @@
 
 > **Alpha.** Tested by one developer on one Mac. Expect rough edges, and please report them.
 
-Personify learns how you decide, from your own history with your coding agents, and takes the decisions that stall your work: the question an agent asks while you're away, the change you'd send back, the "done" that isn't. It only acts on a kind of decision after it has proven it decides the way you do. Everything runs on your machine.
+**Auto mode stops your agent from doing damage. Personify makes it do the work your way.**
+
+Personify keeps a small model of how you decide while coding (scope, approach, risk, dependencies, tests, docs, naming, git, when to report back, when it's done), asks it at every step your agent takes, checks the work before it's handed back, and shows you every call it made so you can correct it. Everything runs on your machine.
 
 Works with **Claude Code**, **Cursor** and **Codex**.
+
+## At every step
+
+Each hook gets one of four outcomes:
+
+| Outcome | What happens |
+| --- | --- |
+| **proceed** | Nothing. This is almost always. |
+| **steer** | One line to the agent: "you've pushed back on 3 of 4 changes like this". At most one per 5 actions, never twice. |
+| **ask** | It comes to you. Only for kinds you turned on that have earned it; until then it is just recorded. |
+| **hold** | Your red lines. Always. |
+
+Also: on a new task it can ask up to three questions up front, in one message. On long runs it repeats the goal and your preferences to the agent. Before hand-off it predicts whether you'd send the work back, and (once that has earned your trust) returns it with a fix list, at most twice.
+
+When a session ends you get one notification. `personify log` lists every call, the doubtful ones first. `personify review` takes one keystroke each (y / n / Enter) and learns at once.
+
+**Does it help?** Not yet shown. `personify dev experiment start` runs half your sessions with it only watching; `personify status` reports the difference once there are enough. The rule for reading it was written down first ([V3-EXPERIMENT.md](V3-EXPERIMENT.md)).
 
 ## How it works
 
@@ -118,29 +137,20 @@ When Personify is unsure, it asks. When its daemon or model is down, hooks step 
 | Command | What it does |
 | --- | --- |
 | `personify init` | Set up, or re-run setup |
-| `personify status` | Progress toward ready for each thing you can turn on, then what's connected and what it learned |
-| `personify inbox` | What's held for you, what it answered, and its guesses next to your answers; `inbox clear` |
-| `personify rules` | Rules it learned; `rules confirm <id>` to confirm one |
+| `personify status` | Whether it helps, how close each thing is to ready, what's connected, what it learned |
+| `personify log` | Every call made for you in a session (`--session last` or an id) |
+| `personify review` | Say where it was right or wrong; the same correction three times becomes a rule you can confirm |
 | `personify redlines` | View and change red lines |
-| `personify auto` | Which types are ready; `auto on <type>` / `auto off <type>` (`auto off` alone turns everything off) |
-| `personify trust` | The dial per category: auto, ask or always me |
-| `personify report` | What happened while you were away |
-| `personify away on` / `off` | Deny and queue what needs you while you're away |
-| `personify name <name>` | What it calls you in messages to the agent (default "the user") |
-| `personify audit` | Count the signals in your history (read-only) |
-| `personify replay` | Score your recent past prompts and turns with the local model; `--dry-run` writes nothing |
-| `personify quiz` | Ten quick cases for a head start. Quiz answers count less than live ones, and never toward ready |
-| `personify import-reviews --repo <owner/name>` | Learn from your pull request reviews (read-only, through your `gh` login; asks first) |
-| `personify mcp` | A read-only MCP tool, `judge`, your agent can call to ask what you'd do (see below) |
-| `personify eval` | Personify against an agent with a notes file, on your newest 30% of decisions (read-only, local) |
-| `personify model` | Check the local model; `model set <name>` to change it |
-| `personify pause --repo <path>` | Ignore one repo (or add a `.personify-off` file to it) |
-| `personify disconnect` | Remove hooks and stop the daemon (keeps your data) |
+| `personify auto` | What is ready; `auto on <type>` / `auto off <type>` (`auto on kind:testing` for a decision kind; `auto off` alone turns everything off) |
+| `personify pause --repo <path>` | Ignore one repo |
 | `personify forget` | Delete one rule, one repo's data (`--repo <name>`), or everything (`--all`) |
+| `personify disconnect` | Remove hooks and stop the daemon (keeps your data) |
+
+Everything else is under `personify dev`: `eval` (accuracy per decision kind and the pre-review estimate), `experiment`, `latency`, `quiz`, `replay`, `import-reviews`, `mcp`, `model`, `rules`, `trust`, `inbox`, `report`, `away`, `audit`, `name`.
 
 ## Let your agent ask first
 
-`personify mcp` is a local MCP server with one tool, `judge`. The agent passes one of a command, a summary of a change with its paths, a question with options, or its "done" claim, and gets back `act`, `ask` or `hold` with a confidence, a reason and what that rests on. `act` only for kinds you turned on; red lines, credentials and destructive actions are always `hold`. It reads, and never records or learns.
+`personify mcp` is a local MCP server with one tool, `judge`. The agent passes a decision kind with a one-sentence situation, or one of a command, a summary of a change with its paths, a question with options, or its "done" claim, and gets back `act`, `ask` or `hold` with a confidence, a reason and what that rests on. `act` only for kinds you turned on; red lines, credentials and destructive actions are always `hold`. It reads, and never records or learns.
 
 ```
 claude mcp add personify -- personify mcp
@@ -172,6 +182,9 @@ ollama rm qwen3.5:4b        # optional
 
 ## Known limits
 
+- **The per-kind model is unproven.** On the one history tested, no decision kind beat guessing the usual answer, and there were too few reworked turns to test the pre-review at all.
+- **Hooks cost about 60 ms each** to start the small hook process, before Personify does anything.
+- **Cursor and Codex are tested with sample payloads only.** Codex file patches aren't counted by the pre-review.
 - **The model alone is weak.** On its own, the local model gives most prompts a similar low score. Most of the judgment today comes from your own approval history for each kind of action, so new kinds of actions get asked about until it has seen enough of them.
 - **The new decisions have little data yet.** Most histories hold only a handful of rejected results or answered questions, so the done check, answering and catching work will only watch for a while.
 - **Slow checks step aside.** The done and rejected-work checks have a 3 second limit. When one is late, the agent carries on as if Personify weren't there.
