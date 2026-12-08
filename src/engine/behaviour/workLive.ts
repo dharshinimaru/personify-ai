@@ -7,6 +7,7 @@ import { isAbsolute, join, relative } from "node:path";
 import type { AgentEvent, Rule } from "../../shared/schema.js";
 import type { Store } from "../../daemon/store.js";
 import type { ScoringEngine } from "../../daemon/localScoring.js";
+import { expandPatches } from "../../daemon/normalize/applyPatch.js";
 import { selectInjectableRules } from "../doneCheck.js";
 import { scopeContext } from "../repoScope.js";
 import { isForbiddenPath } from "../../ingest/privacy/forbidden.js";
@@ -24,7 +25,7 @@ export function turnChange(events: AgentEvent[], root: string): { change: WorkCh
   events.forEach((e, i) => {
     if (e.kind === "prompt_submit") [start, turn] = [i + 1, e.id];
   });
-  const here = events.slice(start);
+  const here = expandPatches(events.slice(start));
   const isEdit = (e: AgentEvent): boolean => !!e.tool && (WORK_TOOLS.has(e.tool.name) || e.kind === "file_edit");
   // A tool call shows up before and after it runs: count it once, and not at all if it failed.
   const after = here.filter((e) => (e.kind === "post_tool" || e.kind === "file_edit") && isEdit(e));

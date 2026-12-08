@@ -17,6 +17,7 @@
  *   size             characters written vs the usual accepted turn
  */
 import { dirname, isAbsolute, relative } from "node:path";
+import { expandPatches } from "../daemon/normalize/applyPatch.js";
 import { redactCommand } from "../daemon/normalize/redactCommand.js";
 import type { Store } from "../daemon/store.js";
 import { isReadOnlyBash } from "../engine/activity.js";
@@ -159,8 +160,9 @@ export function stepsFromEvents(events: AgentEvent[], root: string): Step[] {
     if (e.kind === "prompt_submit") start = i + 1;
   });
   const steps: Step[] = [];
-  const post = events.slice(start).filter((e) => e.kind === "post_tool" && e.tool);
-  const use = post.length ? post.filter((e) => !e.toolFailed) : events.slice(start).filter((e) => e.kind === "pre_tool" && e.tool);
+  const here = expandPatches(events.slice(start));
+  const post = here.filter((e) => e.kind === "post_tool" && e.tool);
+  const use = post.length ? post.filter((e) => !e.toolFailed) : here.filter((e) => e.kind === "pre_tool" && e.tool);
   for (const e of use) {
     const t = e.tool!;
     const raw = t.input.file_path ?? t.input.path ?? t.input.notebook_path;

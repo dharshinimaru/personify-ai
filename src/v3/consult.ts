@@ -16,6 +16,7 @@
  */
 import { performance } from "node:perf_hooks";
 import { redLineHit } from "../daemon/autoAnswer.js";
+import { parsePatch } from "../daemon/normalize/applyPatch.js";
 import type { ScoringEngine } from "../daemon/localScoring.js";
 import type { Store } from "../daemon/store.js";
 import { isReadOnlyBash } from "../engine/activity.js";
@@ -100,18 +101,13 @@ export interface Action {
   routine: boolean;
 }
 
-/** Codex's apply_patch carries the whole patch as its "command". Only the file headers are ever read. */
-export function patchFiles(patch: string): { path: string; op: "Add" | "Update" | "Delete" }[] {
-  return [...patch.matchAll(/^\*\*\* (Add|Update|Delete) File: (.+)$/gm)].map((m) => ({ op: m[1] as "Add" | "Update" | "Delete", path: m[2]!.trim() }));
-}
-
 export function actionOf(event: AgentEvent, patch?: string): Action {
   const t = event.tool;
   if (!t) return { kind: "approach", context: "", routine: true };
   const path = str(t.input.file_path) || str(t.input.path) || str(t.input.notebook_path);
   const rel = path ? relPath(path, event.cwd) : undefined;
   if (t.name === "apply_patch") {
-    const files = patchFiles(patch ?? "");
+    const files = parsePatch(patch ?? "");
     const first = files[0] ? relPath(files[0].path, event.cwd) : undefined;
     const verb = files[0]?.op === "Delete" ? "deleted" : files[0]?.op === "Add" ? "wrote" : "edited";
     return {
@@ -419,9 +415,10 @@ async function onEvent(d: ConsultDeps, i: ConsultInput, st: SessionState, model:
 
       const rawInput = i.raw && typeof i.raw === "object" && (i.raw as Record<string, unknown>).tool_input && typeof (i.raw as Record<string, unknown>).tool_input === "object" ? ((i.raw as Record<string, unknown>).tool_input as Record<string, unknown>) : undefined;
       if (rawInput && [rawInput.new_string, rawInput.content, rawInput.new_source].some(hasTodo)) st.todo = true;
+      if (patch?.split("\n").some((l) => l.startsWith("+") && hasTodo(l))) st.todo = true;
       const redLines = d.store.getSettings()?.redLines ?? [];
       // A patch is checked by what it does to which files, not by words inside the code.
-      const guarded = patch === undefined ? { event, input: rawInput } : { event: { ...event, tool: { name: "Bash", input: {} } }, input: { command: patchFiles(patch).map((f) => `${f.op === "Delete" ? "rm" : "edit"} ${f.path}`).join("\n") } };
+      const guarded = patch === undefined ? { event, input: rawInput } : { event: { ...event, tool: { name: "Bash", input: {} } }, input: { command: parsePatch(patch).map((f) => `${f.op === "Delete" ? "rm" : "edit"} ${f.from ? `${f.from} ` : ""}${f.path}`).join("\n") } };
       const never = event.tool ? redLineHit(guarded.event, redLines, guarded.input) : null;
       const held = never !== null;
       const s = { kind: a.kind, ...(event.repo ? { repo: event.repo } : {}), context: a.context, ts: event.timestamp };

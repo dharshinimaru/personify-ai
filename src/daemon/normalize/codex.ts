@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { basename } from "node:path";
+import { parsePatch } from "./applyPatch.js";
 import { redactCommand } from "./redactCommand.js";
 import type { AgentEvent, EventKind, SessionStartSource } from "../../shared/schema.js";
 
@@ -77,6 +78,9 @@ export function sanitizeToolInput(toolName: string, input: unknown): Record<stri
   if (COMMAND_TOOLS.has(toolName) && typeof input.command === "string") {
     Object.assign(out, truncateCommand(input.command));
   }
+
+  // Read from the whole patch before it is cut down: paths and line counts only.
+  if (toolName === "apply_patch" && typeof input.command === "string") out.patch_files = parsePatch(input.command);
 
   if (CONTENT_TOOLS.has(toolName)) {
     for (const k of CONTENT_KEYS) {

@@ -6,6 +6,7 @@
  */
 import type { AgentEvent } from "../shared/schema.js";
 import type { Store } from "../daemon/store.js";
+import { expandPatches } from "../daemon/normalize/applyPatch.js";
 
 export interface Activity {
   edited: boolean;
@@ -72,7 +73,7 @@ export function activitySince(events: AgentEvent[]): Activity {
     if (e.kind === "prompt_submit") start = i + 1;
   });
   const a: Activity = { edited: false, ranCommand: false, editedPaths: [] };
-  for (const e of events.slice(start)) {
+  for (const e of expandPatches(events.slice(start))) {
     if (isEdit(e)) {
       a.edited = true;
       const p = e.tool?.input?.file_path ?? e.tool?.input?.path ?? e.tool?.input?.notebook_path;

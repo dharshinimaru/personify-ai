@@ -1,0 +1,10 @@
+{
+ "session_id": "codex-1",
+ "model": "gpt-5",
+ "permission_mode": "default",
+ "tool_name": "apply_patch",
+ "tool_input": {
+  "command": "*** Begin Patch\n*** Add File: src/helpers/format.ts\n+// TODO: handle errors\n+export const hiddenFormula = 1;\n*** Update File: src/app.ts\n@@\n-const hiddenFormula = 2;\n+const hiddenFormula = 3;\n+const more = 4;\n unchanged line\n*** Delete File: src/old.ts\n*** End Patch"
+ },
+ "hook_event_name": "PreToolUse"
+}
