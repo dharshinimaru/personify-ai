@@ -1,10 +1,10 @@
+import { breaks, explicitAllowances, explicitProhibitions } from "../../src/v3/explicit.js";
 import { describe, expect, it } from "vitest";
 import { openStore } from "../../src/daemon/store.js";
 import { autoCommand } from "../../src/cli/auto.js";
 import { logAnswered } from "../../src/v3/consult.js";
 import { callsOf } from "../../src/v3/log.js";
 import { armFor, bootstrapDiff, startExperiment } from "../../src/v3/experiment.js";
-import { explicitAllowances } from "../../src/v3/explicit.js";
 import { labelPending } from "../../src/v3/label.js";
 import { buildModel, predict } from "../../src/v3/model.js";
 import { preflight, MAX_QUESTIONS } from "../../src/v3/preflight.js";
@@ -125,5 +125,28 @@ describe("the log holds what was answered for you", () => {
     logAnswered(store, { id: "p1", agent: "claude_code", kind: "permission_request", sessionId: "s", timestamp: new Date().toISOString(), cwd: "/x", tool: { name: "Bash", input: { command: "git commit" } } });
     expect(callsOf(store, "s")).toMatchObject([{ outcome: "proceed", reason: "answered the permission prompt for you", kind: "git" }]);
     expect(labelPending(store, "s", "no, revert that")).toBe(0);
+  });
+});
+
+describe("what the prompt rules out", () => {
+  it("reads a prohibition as a prohibition, not as permission", () => {
+    for (const p of ["Don't add a dependency.", "do not add any new dependencies", "no new packages please", "don't install anything"]) {
+      expect(explicitProhibitions(p), p).toContain("dependency");
+      expect(explicitAllowances(p), p).not.toContain("new dependency");
+    }
+    expect(explicitProhibitions("install zod and use it")).toEqual([]);
+    expect(explicitAllowances("install zod and use it")).toContain("new dependency");
+    expect(explicitProhibitions("fix it but don't commit")).toEqual(["commit"]);
+    expect(explicitProhibitions("don't update the README")).toEqual(["docs"]);
+    expect(explicitProhibitions("don't stop until the tests pass")).toEqual([]);
+  });
+
+  it("matches only actions that break it", () => {
+    const run = (command: string) => breaks(["dependency", "commit"], { command, kind: "approach", edits: false });
+    expect(run("npm install left-pad")).toBe("dependency");
+    expect(run("git commit -am wip")).toBe("commit");
+    expect(run("npm install")).toBeUndefined();
+    expect(run("pip install -r requirements.txt")).toBeUndefined();
+    expect(run("git status")).toBeUndefined();
   });
 });

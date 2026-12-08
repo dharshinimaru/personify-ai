@@ -2,6 +2,7 @@
  * Per-session state for the consult layer: counters, noise control, and what is queued for the agent.
  * Kept in the store's kv so it survives a daemon restart. Never holds prompts or code.
  */
+import type { Forbidden } from "./explicit.js";
 import type { Store } from "../daemon/store.js";
 
 export interface SessionState {
@@ -30,6 +31,9 @@ export interface SessionState {
   startedAt?: string;
   /** Concerns the user explicitly allowed in this turn's prompt (flags only, never the text). */
   allowed?: string[];
+  /** What that prompt ruled out, and which of those the agent has already been reminded of. */
+  forbidden?: Forbidden[];
+  reminded?: Forbidden[];
   /** The `experiment` arm this session was put in. */
   arm?: "on" | "off";
 }

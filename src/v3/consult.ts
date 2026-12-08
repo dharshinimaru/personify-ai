@@ -32,7 +32,7 @@ import { labelPending } from "./label.js";
 import { judgeInstruction } from "./instruction.js";
 import { REVIEW_STAMP } from "./review.js";
 import { hasTodo, preReview } from "./prereview.js";
-import { explicitAllowances } from "./explicit.js";
+import { breaks, explicitAllowances, explicitProhibitions, FORBIDDEN_TEXT } from "./explicit.js";
 import { preflight } from "./preflight.js";
 import { loadRecords, SOURCE_WEIGHT, type V3Outcome, type V3Record } from "./record.js";
 import { loadSession, mayPlainSteer, noteSteer, saveSession, type SessionState } from "./session.js";
@@ -342,6 +342,8 @@ async function onEvent(d: ConsultDeps, i: ConsultInput, st: SessionState, model:
       st.loops = 0;
       st.todo = false;
       st.allowed = explicitAllowances(i.raw && typeof i.raw === "object" ? (i.raw as Record<string, unknown>).prompt : undefined);
+      st.forbidden = explicitProhibitions(i.raw && typeof i.raw === "object" ? (i.raw as Record<string, unknown>).prompt : undefined);
+      st.reminded = [];
       const first = !st.asked;
       let reason = "prompt noted";
       let outcome: V3Outcome = "proceed";
@@ -443,6 +445,21 @@ async function onEvent(d: ConsultDeps, i: ConsultInput, st: SessionState, model:
         res.override = { action: "escalate", question: q, decisionId: `v3:${event.id}` };
         res.redLine = true;
         log(d, event, arm, { outcome: "hold", reason: `red line: ${never!.replace("red_line:", "").replace(/_/g, " ")}`, kind: a.kind, context: a.context, pred, path, ms: done(), worth: true });
+        return res;
+      }
+
+      // What they ruled out in this request wins over any prediction, once per request.
+      const broken = breaks(st.forbidden ?? [], { command: str(event.tool?.input.command), kind: a.kind, edits: FILE_TOOLS.has(event.tool?.name ?? "") });
+      if (broken) {
+        const again = st.reminded?.includes(broken) === true;
+        if (!again) {
+          const text = `Personify: in this request ${name(d)} said ${FORBIDDEN_TEXT[broken]}. Don't, or check with them first.`;
+          (st.reminded ??= []).push(broken);
+          st.lastSteerAt = st.tools;
+          if (event.agent === "cursor") st.queued.push(text);
+          else res.extra.push(text);
+        }
+        log(d, event, arm, { outcome: "steer", reason: `you said ${FORBIDDEN_TEXT[broken]}${again ? " (already reminded)" : ""}`, kind: a.kind, context: a.context, path: "none", ms: done(), worth: true });
         return res;
       }
 
