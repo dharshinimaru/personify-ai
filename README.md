@@ -15,7 +15,7 @@ Each hook gets one of four outcomes:
 | Outcome | What happens |
 | --- | --- |
 | **proceed** | Nothing. This is almost always. |
-| **steer** | One line to the agent: "you've pushed back on 3 of 4 changes like this". At most one per 5 actions, never twice. |
+| **steer** | One line to the agent: "you've pushed back on 3 of 4 changes like this". Only for kinds you turned on that have earned it; until then it is logged as "would have steered". At most one per 5 actions, never twice. What your prompt ruled out is always said. |
 | **ask** | It comes to you. Only for kinds you turned on that have earned it; until then it is just recorded. |
 | **hold** | Your red lines. Always. |
 

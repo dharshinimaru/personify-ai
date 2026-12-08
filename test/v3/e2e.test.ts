@@ -12,6 +12,7 @@ import { toRecord, type Raw } from "../../src/v3/prereview.js";
 import type { V3Record } from "../../src/v3/record.js";
 import { reviewSession } from "../../src/v3/review.js";
 import { modeKey } from "../../src/v3/trust.js";
+import { earnKind } from "./earn.js";
 import { fakeAgent, workday } from "./fakeAgent.js";
 
 let dir: string;
@@ -73,6 +74,7 @@ describe("v3 end to end", () => {
   it("on: steers, holds the red line, sends the work back twice at most, logs, notifies, and learns from review", async () => {
     seedPast();
     earnPreReview();
+    earnKind(store, "naming", "app");
     const s = await session("on-1");
 
     expect(s.start).toContain("`judge`");

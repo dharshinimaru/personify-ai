@@ -6,6 +6,7 @@ import { handleEvent } from "../../src/daemon/server.js";
 import { openStore, type Store } from "../../src/daemon/store.js";
 import { configureEngine, flushShadow, handle } from "../../src/engine/index.js";
 import { callsOf } from "../../src/v3/log.js";
+import { earnKind } from "./earn.js";
 import type { AgentName } from "../../src/shared/schema.js";
 
 let dir: string;
@@ -19,6 +20,7 @@ beforeEach(() => {
   store = openStore(":memory:");
   store.saveSettings({ userId: "local", confidenceThreshold: 0.9, preferAskOverGuess: true, redLines: [{ kind: "action", action: "delete_files" }, { kind: "path", glob: "db/schema.sql" }], escalation: { desktop: false }, shareAnonymousDecisions: false, includedRepos: [cwd] });
   for (let i = 0; i < 40; i++) store.upsertV3({ id: `n${i}`, kind: "naming", repo: "app", ts: new Date(Date.UTC(2026, 0, 1, i)).toISOString(), context: "ran: mv src/a.ts src/b.ts", features: {}, options: ["proceed", "check"], choice: "check", source: "history", weight: 1 });
+  earnKind(store, "naming", "app");
   configureEngine({ store, name: "Sam", deadlineMs: 200 });
 });
 afterEach(async () => {

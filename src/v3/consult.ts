@@ -2,7 +2,8 @@
  * The consult layer: every hook event asks the decision model, and what comes back is one of four things.
  *
  *   proceed  silent
- *   steer    one line to the agent through its context channel ("you've pushed back on 3 of 4 changes like this")
+ *   steer    one line to the agent through its context channel ("you've pushed back on 3 of 4 changes like this"),
+ *            only for kinds that earned it; otherwise recorded as "would have steered"
  *   ask      route to the user (the agent's own prompt), only for kinds that earned it; otherwise recorded as shadow
  *   hold     a red line. Always.
  *
@@ -467,13 +468,19 @@ async function onEvent(d: ConsultDeps, i: ConsultInput, st: SessionState, model:
       // Only its own kind's record may justify a steer, never other kinds' borrowed through the global prior.
       const evidence = pred.prior.kindCheck >= 2;
       if (pred.pick === "check" && !pred.abstain && evidence) {
+        const record = `pushed back on ${evidenceCount(pred)} ${KIND_LABEL[a.kind]} choices (${pred.prior.level} match)`;
+        // The same gate as asking and sending work back: until then it only watches.
+        if (!earned(d.store, a.kind, event.repo)) {
+          log(d, event, arm, { outcome: "steer", reason: `would have steered: ${record} (this kind hasn't earned steering, so it only watched)`, kind: a.kind, context: a.context, pred, path, shadow: true, ms: done(), worth: true });
+          return res;
+        }
         const text = steerText(d, pred, event.repo);
         const key = steerKey(d, a.kind, event.repo);
         if (mayPlainSteer(st, key, pred.confidence, false)) {
           noteSteer(st, key);
           if (event.agent === "cursor") st.queued.push(text);
           else res.extra.push(text);
-          log(d, event, arm, { outcome: "steer", reason: `pushed back on ${evidenceCount(pred)} ${KIND_LABEL[a.kind]} choices (${pred.prior.level} match)`, kind: a.kind, context: a.context, pred, path, ms: done(), worth: true });
+          log(d, event, arm, { outcome: "steer", reason: record, kind: a.kind, context: a.context, pred, path, ms: done(), worth: true });
           return res;
         }
         log(d, event, arm, { outcome: "proceed", reason: "would steer; held back by noise control", kind: a.kind, context: a.context, pred, path, ms: done(), worth: true });
