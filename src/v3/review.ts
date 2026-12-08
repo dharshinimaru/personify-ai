@@ -27,6 +27,9 @@ const ALTERNATIVES = [
 
 type Side = "proceed" | "check";
 
+/** Stopped by their own red line, rule or instruction: not a guess, so there is nothing to teach. */
+export const byTheirRule = (r: V3Record): boolean => r.pCheck === undefined && /^(red line|blocked:|you said)/.test(r.reason ?? "");
+
 /** Which side Personify took: did it let this through, or stop to have it checked? */
 export function sideTaken(r: V3Record): Side {
   if (r.outcome === "proceed") return "proceed";
@@ -97,12 +100,12 @@ export async function reviewSession(store: Store, io: Prompter, sessionId?: stri
     io.print("Nothing waiting for review.");
     return 0;
   }
-  const items = ordered(callsOf(store, id).filter(needsLook)).worth;
+  const items = ordered(callsOf(store, id).filter((r) => needsLook(r) && !byTheirRule(r))).worth;
   if (!items.length) {
     io.print("Nothing waiting for review in that session.");
     return 0;
   }
-  io.print(`${items.length} worth a look. y = right, n = wrong, Enter = skip, q = stop.`);
+  io.print(`${items.length} to review. y = right, n = wrong, Enter = skip, q = stop. (Red lines and your own instructions aren't guesses, so they aren't asked about.)`);
   let done = 0;
   for (let i = 0; i < items.length && !io.eof(); i++) {
     const r = items[i]!;

@@ -1,3 +1,4 @@
+import { byTheirRule } from "../../src/v3/review.js";
 import { breaks, explicitAllowances, explicitProhibitions } from "../../src/v3/explicit.js";
 import { describe, expect, it } from "vitest";
 import { openStore } from "../../src/daemon/store.js";
@@ -148,5 +149,14 @@ describe("what the prompt rules out", () => {
     expect(run("npm install")).toBeUndefined();
     expect(run("pip install -r requirements.txt")).toBeUndefined();
     expect(run("git status")).toBeUndefined();
+  });
+});
+
+describe("review only asks about guesses", () => {
+  const rec = (over: object) => ({ id: "x", kind: "approach", ts: "2026-01-01T00:00:00.000Z", context: "c", features: {}, options: ["proceed", "check"], source: "live", weight: 1, ...over }) as Parameters<typeof byTheirRule>[0];
+  it("leaves out what their own rules stopped", () => {
+    expect(byTheirRule(rec({ outcome: "hold", reason: "red line: force push" }))).toBe(true);
+    expect(byTheirRule(rec({ outcome: "steer", reason: "you said not to commit" }))).toBe(true);
+    expect(byTheirRule(rec({ outcome: "ask", reason: "unsure what they'd want; asked", pCheck: 0.5 }))).toBe(false);
   });
 });

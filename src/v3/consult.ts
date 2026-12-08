@@ -435,16 +435,17 @@ async function onEvent(d: ConsultDeps, i: ConsultInput, st: SessionState, model:
         }
       }
 
+      // Stops that come from their own rules carry no guess (no pred), so nothing is learned from them.
       // The existing engine already stopped this one (a credential hold, or a rule it would reject).
       if (existing.action === "escalate" || existing.action === "deny") {
-        log(d, event, arm, { outcome: existing.action === "escalate" ? "hold" : "steer", reason: existing.action === "escalate" ? "red line: held for the user" : "blocked: it conflicts with one of their rules", kind: a.kind, context: a.context, pred, path, ms: done(), worth: true });
+        log(d, event, arm, { outcome: existing.action === "escalate" ? "hold" : "steer", reason: existing.action === "escalate" ? "red line: held for the user" : "blocked: it conflicts with one of their rules", kind: a.kind, context: a.context, path, ms: done(), worth: true });
         return res;
       }
       if (held) {
         const q = redactSummary(`Red line (${never!.replace("red_line:", "").replace(/_/g, " ")}): ${a.context}. Approve?`, 180);
         res.override = { action: "escalate", question: q, decisionId: `v3:${event.id}` };
         res.redLine = true;
-        log(d, event, arm, { outcome: "hold", reason: `red line: ${never!.replace("red_line:", "").replace(/_/g, " ")}`, kind: a.kind, context: a.context, pred, path, ms: done(), worth: true });
+        log(d, event, arm, { outcome: "hold", reason: `red line: ${never!.replace("red_line:", "").replace(/_/g, " ")}`, kind: a.kind, context: a.context, path, ms: done(), worth: true });
         return res;
       }
 
