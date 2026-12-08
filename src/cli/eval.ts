@@ -85,7 +85,9 @@ export async function evalCommand(args: string[], env: CliEnv, deps: EvalDeps = 
     }
     // The per-kind table: history records plus everything labelled in the store.
     const seen = new Set<string>();
-    const recs = [...historyRecords(history), ...loadRecords(store)].filter((r) => !seen.has(r.id) && seen.add(r.id));
+    // Past file-changing turns are already in historyRecords: leave out their work-log twins, seeded or not.
+    const stored = loadRecords(store).filter((r) => !(r.id.startsWith("w:") && r.source === "history"));
+    const recs = [...historyRecords(history), ...stored].filter((r) => !seen.has(r.id) && seen.add(r.id));
     const rules = selectActiveRules(store.listRules({ activeOnly: true }), undefined, 8);
     kinds = await evalKinds(recs, {
       ...(args.includes("--model") ? { local: (r) => localP(scoring, { kind: r.kind, ...(r.repo ? { repo: r.repo } : {}), context: r.context }, rules), modelCap: 60, onProgress: (i, n) => { if (i % 50 === 0) log(`model ${i}/${n}`); } } : {}),
