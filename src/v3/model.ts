@@ -85,6 +85,8 @@ export interface Prior {
   /** Cases of the kind and of the exact situation, unweighted by source, for the evidence line. */
   kindN: number;
   exactN: number;
+  /** Cases of the kind where they pushed back, unweighted. */
+  kindCheck: number;
 }
 
 const jaccard = (a: Set<string>, b: Set<string>): number => {
@@ -144,6 +146,7 @@ export function rawPrior(m: Pick<V3Model, "items" | "byKind">, s: Situation, upt
   let eW = 0;
   let eY = 0;
   let kN = 0;
+  let kC = 0;
   let eN = 0;
   let eCheck = 0;
   const kind = m.byKind.get(s.kind) ?? [];
@@ -154,6 +157,7 @@ export function rawPrior(m: Pick<V3Model, "items" | "byKind">, s: Situation, upt
     kW += w;
     kY += w * it.y;
     kN++;
+    kC += it.y;
     const sim = jaccard(tok, it.tok);
     if (sim > 0) {
       sW += w * sim;
@@ -169,10 +173,10 @@ export function rawPrior(m: Pick<V3Model, "items" | "byKind">, s: Situation, upt
   const pK = (kY + SHRINK.kind * pG) / (kW + SHRINK.kind);
   const pS = (sY + SHRINK.similar * pK) / (sW + SHRINK.similar);
   const pE = (eY + SHRINK.exact * pS) / (eW + SHRINK.exact);
-  if (eN >= 2) return { p: pE, level: "exact", n: eW, check: eCheck, kindN: kN, exactN: eN };
-  if (sW >= 1) return { p: pE, level: "similar", n: sW, check: sY, kindN: kN, exactN: eN };
-  if (kN >= 1) return { p: pE, level: "kind", n: kW, check: kY, kindN: kN, exactN: eN };
-  return { p: gW > 0 ? pE : 0.5, level: gW > 0 ? "global" : "none", n: gW, check: gY, kindN: kN, exactN: eN };
+  if (eN >= 2) return { p: pE, level: "exact", n: eW, check: eCheck, kindN: kN, exactN: eN, kindCheck: kC };
+  if (sW >= 1) return { p: pE, level: "similar", n: sW, check: sY, kindN: kN, exactN: eN, kindCheck: kC };
+  if (kN >= 1) return { p: pE, level: "kind", n: kW, check: kY, kindN: kN, exactN: eN, kindCheck: kC };
+  return { p: gW > 0 ? pE : 0.5, level: gW > 0 ? "global" : "none", n: gW, check: gY, kindN: kN, exactN: eN, kindCheck: kC };
 }
 
 // ─── calibration ────────────────────────────────────────────────────
@@ -321,3 +325,9 @@ export function fitBlend(cases: { pHist: number; pModel: number; y: number }[], 
   }
   return b0 - bb >= min ? Math.round(best * 10) / 10 : 0;
 }
+
+/** "3 of 4": real counts of cases, for the exact situation when there is one, else for the kind. */
+export const evidenceCount = (p: Prediction): string => {
+  const { prior } = p;
+  return prior.level === "exact" ? `${prior.check} of ${prior.exactN}` : `${prior.kindCheck} of ${prior.kindN}`;
+};

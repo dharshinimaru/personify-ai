@@ -14,7 +14,7 @@
  * above zero; PostToolUse never waits for it.
  */
 import { performance } from "node:perf_hooks";
-import { neverAutoReason, permissionType } from "../daemon/autoAnswer.js";
+import { redLineHit } from "../daemon/autoAnswer.js";
 import type { ScoringEngine } from "../daemon/localScoring.js";
 import type { Store } from "../daemon/store.js";
 import { isReadOnlyBash } from "../engine/activity.js";
@@ -26,7 +26,7 @@ import type { AgentEvent, HookAction, Rule } from "../shared/schema.js";
 import { armFor } from "./experiment.js";
 import { recordLatency } from "./latency.js";
 import { localP } from "./local.js";
-import { addRecord, buildModel, predict, type Prediction, type V3Model } from "./model.js";
+import { addRecord, buildModel, evidenceCount, predict, type Prediction, type V3Model } from "./model.js";
 import { labelPending } from "./label.js";
 import { judgeInstruction } from "./instruction.js";
 import { REVIEW_STAMP } from "./review.js";
@@ -98,11 +98,26 @@ export interface Action {
   routine: boolean;
 }
 
-export function actionOf(event: AgentEvent): Action {
+/** Codex's apply_patch carries the whole patch as its "command". Only the file headers are ever read. */
+export function patchFiles(patch: string): { path: string; op: "Add" | "Update" | "Delete" }[] {
+  return [...patch.matchAll(/^\*\*\* (Add|Update|Delete) File: (.+)$/gm)].map((m) => ({ op: m[1] as "Add" | "Update" | "Delete", path: m[2]!.trim() }));
+}
+
+export function actionOf(event: AgentEvent, patch?: string): Action {
   const t = event.tool;
   if (!t) return { kind: "approach", context: "", routine: true };
   const path = str(t.input.file_path) || str(t.input.path) || str(t.input.notebook_path);
   const rel = path ? relPath(path, event.cwd) : undefined;
+  if (t.name === "apply_patch") {
+    const files = patchFiles(patch ?? "");
+    const first = files[0] ? relPath(files[0].path, event.cwd) : undefined;
+    const verb = files[0]?.op === "Delete" ? "deleted" : files[0]?.op === "Add" ? "wrote" : "edited";
+    return {
+      kind: kindOfAction({ tool: "Edit", ...(first ? { path: first } : {}), ...(files[0]?.op === "Add" ? { created: true } : {}) }),
+      context: redactSummary(first ? `${verb}: ${first}${files.length > 1 ? ` and ${files.length - 1} more` : ""}` : "applied a patch", 140),
+      routine: false,
+    };
+  }
   const command = str(t.input.command);
   const routine = ROUTINE.has(t.name) || (/^(Bash|Shell)$/.test(t.name) && command !== "" && isReadOnlyBash(command));
   const kind = kindOfAction({ tool: t.name, ...(command ? { command } : {}), ...(rel ? { path: rel } : {}), ...(t.name === "Write" ? { created: true } : {}) });
@@ -172,8 +187,7 @@ export const steerKey = (d: ConsultDeps, kind: DecisionKind, repo: string | unde
 
 export function steerText(d: ConsultDeps, p: Prediction, repo: string | undefined): string {
   const rule = rulesFor(d.store, p.kind, repo)[0];
-  const seen = `${Math.round(p.prior.check)} of ${Math.max(Math.round(p.prior.check), Math.round(p.prior.n))}`;
-  return `Personify: ${name(d)} has pushed back on ${seen} ${KIND_LABEL[p.kind]} choices like this${repo ? ` (in ${repo})` : ""}.${rule ? ` Their rule: "${redactSummary(rule.text, 120)}".` : ""} Take the smaller option, or check with them first.`;
+  return `Personify: ${name(d)} has pushed back on ${evidenceCount(p)} ${KIND_LABEL[p.kind]} choices${p.prior.level === "exact" ? " like this" : " so far"}${repo ? ` (in ${repo})` : ""}.${rule ? ` Their rule: "${redactSummary(rule.text, 120)}".` : ""} Take the smaller option, or check with them first.`;
 }
 
 function topPreferences(store: Store, repo: string | undefined, k = 3): string[] {
@@ -194,12 +208,12 @@ export function watchlist(model: V3Model, repo: string | undefined, k = 3): stri
   const out: { kind: DecisionKind; p: number; n: number; check: number }[] = [];
   for (const kind of DECISION_KINDS) {
     const pred = predict(model, { kind, ...(repo ? { repo } : {}), context: "" });
-    if (pred.prior.kindN >= 5 && pred.pCheck >= 0.25) out.push({ kind, p: pred.pCheck, n: pred.prior.kindN, check: pred.prior.check });
+    if (pred.prior.kindN >= 5 && pred.prior.kindCheck >= 2 && pred.pCheck >= 0.25) out.push({ kind, p: pred.pCheck, n: pred.prior.kindN, check: pred.prior.kindCheck });
   }
   return out
     .sort((a, b) => b.p - a.p)
     .slice(0, k)
-    .map((x) => `${KIND_LABEL[x.kind]} (pushed back on ${Math.round(x.check)} of ${x.n} so far)`);
+    .map((x) => `${KIND_LABEL[x.kind]} (pushed back on ${x.check} of ${x.n} so far)`);
 }
 
 /** The goal and what to hold to: used every DRIFT_EVERY tool calls and after a compaction. */
@@ -363,7 +377,9 @@ async function onEvent(d: ConsultDeps, i: ConsultInput, st: SessionState, model:
     case "post_tool": {
       const isPre = event.kind === "pre_tool";
       if (isPre) st.tools++;
-      const a = actionOf(event);
+      const sent = i.raw && typeof i.raw === "object" ? (i.raw as Record<string, unknown>).tool_input : undefined;
+      const patch = event.tool?.name === "apply_patch" && sent && typeof sent === "object" ? str((sent as Record<string, unknown>).command) : undefined;
+      const a = actionOf(event, patch);
       const driftDue = st.tools - st.lastReinject >= DRIFT_EVERY || st.compacted === true;
       // Cursor can only be told things after a tool runs; the others are told before.
       if (driftDue && (event.agent === "cursor" ? !isPre : isPre)) {
@@ -405,8 +421,10 @@ async function onEvent(d: ConsultDeps, i: ConsultInput, st: SessionState, model:
       const rawInput = i.raw && typeof i.raw === "object" && (i.raw as Record<string, unknown>).tool_input && typeof (i.raw as Record<string, unknown>).tool_input === "object" ? ((i.raw as Record<string, unknown>).tool_input as Record<string, unknown>) : undefined;
       if (rawInput && [rawInput.new_string, rawInput.content, rawInput.new_source].some(hasTodo)) st.todo = true;
       const redLines = d.store.getSettings()?.redLines ?? [];
-      const never = event.tool ? neverAutoReason(event, permissionType(event), redLines, rawInput) : null;
-      const held = never !== null && never.startsWith("red_line");
+      // A patch is checked by what it does to which files, not by words inside the code.
+      const guarded = patch === undefined ? { event, input: rawInput } : { event: { ...event, tool: { name: "Bash", input: {} } }, input: { command: patchFiles(patch).map((f) => `${f.op === "Delete" ? "rm" : "edit"} ${f.path}`).join("\n") } };
+      const never = event.tool ? redLineHit(guarded.event, redLines, guarded.input) : null;
+      const held = never !== null;
       const s = { kind: a.kind, ...(event.repo ? { repo: event.repo } : {}), context: a.context, ts: event.timestamp };
       let pred = predict(model, s);
       let path: "fast" | "model" = "fast";
@@ -432,7 +450,8 @@ async function onEvent(d: ConsultDeps, i: ConsultInput, st: SessionState, model:
         return res;
       }
 
-      const evidence = pred.prior.check >= 2;
+      // Only its own kind's record may justify a steer, never other kinds' borrowed through the global prior.
+      const evidence = pred.prior.kindCheck >= 2;
       if (pred.pick === "check" && !pred.abstain && evidence) {
         const text = steerText(d, pred, event.repo);
         const key = steerKey(d, a.kind, event.repo);
@@ -440,7 +459,7 @@ async function onEvent(d: ConsultDeps, i: ConsultInput, st: SessionState, model:
           noteSteer(st, key);
           if (event.agent === "cursor") st.queued.push(text);
           else res.extra.push(text);
-          log(d, event, arm, { outcome: "steer", reason: `pushed back on ${Math.round(pred.prior.check)} of ${pred.prior.kindN} ${KIND_LABEL[a.kind]} choices (${pred.prior.level} match)`, kind: a.kind, context: a.context, pred, path, ms: done(), worth: true });
+          log(d, event, arm, { outcome: "steer", reason: `pushed back on ${evidenceCount(pred)} ${KIND_LABEL[a.kind]} choices (${pred.prior.level} match)`, kind: a.kind, context: a.context, pred, path, ms: done(), worth: true });
           return res;
         }
         log(d, event, arm, { outcome: "proceed", reason: "would steer; held back by noise control", kind: a.kind, context: a.context, pred, path, ms: done(), worth: true });

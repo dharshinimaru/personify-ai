@@ -88,7 +88,8 @@ describe("away mode", () => {
       if (away) r.leave();
       else await r.send("UserPromptSubmit", { prompt: "add the page" });
       expect(await r.send("PermissionRequest", build)).toBeNull();
-      expect(await r.send("PreToolUse", push)).toBeNull();
+      // A red line is held for you to answer (v3), not denied or queued: away mode itself changes nothing.
+      expect((await r.send("PreToolUse", push))!.hookSpecificOutput.permissionDecision).toBe("ask");
       expect(await r.send("PreToolUse", ask)).toBeNull();
       expect(await r.send("Stop", stop("Should I also rename the module?"))).toBeNull();
       expect(r.held()).toHaveLength(0);

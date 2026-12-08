@@ -140,6 +140,13 @@ export function neverAutoReason(event: AgentEvent, type: DecisionType, redLines:
   if (NEVER_AUTO.has(type)) return type;
   const cred = credentialEscalation({ tool: t.name, input: raw ?? (t.input as Record<string, unknown>) });
   if (cred) return `credential:${cred.rule}`;
+  return redLineHit(event, redLines, raw);
+}
+
+/** Which of the user's red lines this action crosses, or null. Checked on its own, whatever else is true of the action. */
+export function redLineHit(event: AgentEvent, redLines: RedLine[], raw?: Record<string, unknown>): string | null {
+  const t = event.tool;
+  if (!t) return null;
   const text = [str(raw?.command) || str(t.input.command), str(raw?.file_path) || str(t.input.file_path), str(raw?.path) || str(t.input.path)].join("\n");
   for (const line of redLines) {
     if (line.kind === "action") {

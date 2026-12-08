@@ -34,7 +34,7 @@ import type { LlmClient } from "../engine/llm.js";
 import { repoFromCwd } from "../engine/repoScope.js";
 import { BASE_RATE } from "../engine/shadow.js";
 import { localP } from "../v3/local.js";
-import { buildModel, predict } from "../v3/model.js";
+import { buildModel, evidenceCount, predict } from "../v3/model.js";
 import { loadRecords } from "../v3/record.js";
 import { DECISION_KINDS, KIND_LABEL, kindOf, type DecisionKind } from "../v3/taxonomy.js";
 import { earned } from "../v3/trust.js";
@@ -263,10 +263,10 @@ async function judgeKind(d: JudgeDeps, w: Where, kind: DecisionKind, text: strin
     const local = await localP(d.scoring, s).catch(() => undefined);
     if (local !== undefined) p = predict(model, s, local);
   }
-  const evidence = p.prior.kindN ? [`Pushed back on ${Math.round(p.prior.check)} of ${Math.max(Math.round(p.prior.check), Math.round(p.prior.n))} ${KIND_LABEL[kind]} choices like this (${p.prior.level} match).`] : [`No record of their ${KIND_LABEL[kind]} choices yet.`];
+  const evidence = p.prior.kindN ? [`Pushed back on ${evidenceCount(p)} ${KIND_LABEL[kind]} choices (${p.prior.level} match).`] : [`No record of their ${KIND_LABEL[kind]} choices yet.`];
   evidence.push(...quote(d.store.listRules({ activeOnly: true }).filter((r) => kindOf(r.decisionType) === kind), 2));
   const confidence = p.prior.level === "none" ? null : round(p.confidence);
-  if (!p.abstain && p.pick === "check" && p.prior.check >= 2) return { verdict: "hold", confidence, reason: "They would likely want to be asked first, or the smaller option.", evidence };
+  if (!p.abstain && p.pick === "check" && p.prior.kindCheck >= 2) return { verdict: "hold", confidence, reason: "They would likely want to be asked first, or the smaller option.", evidence };
   if (!p.abstain && p.pick === "proceed" && earned(d.store, kind, w.repo)) return { verdict: "act", confidence, reason: "They would likely let this stand, and they turned this kind on.", evidence };
   return ask(!p.abstain && p.pick === "proceed" ? "They would likely let this stand, but acting on this kind isn't turned on." : "Not sure what they'd want. Ask them.", evidence, confidence);
 }
