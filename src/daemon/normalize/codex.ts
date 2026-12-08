@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { basename } from "node:path";
+import { redactCommand } from "./redactCommand.js";
 import type { AgentEvent, EventKind, SessionStartSource } from "../../shared/schema.js";
 
 /**
@@ -47,7 +48,6 @@ const CONTENT_KEYS = ["content", "old_string", "new_string", "new_source"];
 const CONTENT_TOOLS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit", "apply_patch"]);
 const COMMAND_TOOLS = new Set(["Bash", "apply_patch"]);
 
-const MAX_COMMAND = 200;
 const MAX_SCALAR = 500;
 
 const isObj = (v: unknown): v is Record<string, unknown> =>
@@ -57,10 +57,8 @@ const str = (v: unknown): string | undefined =>
   typeof v === "string" && v.length > 0 ? v : undefined;
 
 function truncateCommand(command: string): { command: string; command_truncated: boolean } {
-  return {
-    command: command.slice(0, MAX_COMMAND),
-    command_truncated: command.length > MAX_COMMAND,
-  };
+  const r = redactCommand(command);
+  return { command: r.command, command_truncated: r.truncated };
 }
 
 /**

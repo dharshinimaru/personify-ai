@@ -1,3 +1,4 @@
+import { redactCommand } from "../src/daemon/normalize/redactCommand.js";
 import { describe, expect, it } from "vitest";
 import { normalize, sanitizeToolInput } from "../src/daemon/normalize/codex.js";
 
@@ -178,7 +179,7 @@ describe("normalize: never throws", () => {
     payload.tool_input = toolInput;
     expect(() => normalize("PreToolUse", payload, now)).not.toThrow();
     const ev = normalize("PreToolUse", payload, now);
-    expect(ev!.tool?.input.command).toBe("echo hi");
+    expect(ev!.tool?.input.command).toBe(redactCommand("echo hi").command);
     expect(() => JSON.stringify(ev)).not.toThrow();
   });
 
@@ -234,13 +235,12 @@ describe("PRIVACY: tool responses and content", () => {
     expect(JSON.stringify(ev)).not.toContain("tool_response");
   });
 
-  it("truncates Bash/apply_patch command to 200 chars", () => {
-    const long = "a".repeat(250);
-    expect(sanitizeToolInput("Bash", { command: long })).toEqual({
-      command: "a".repeat(200),
-      command_truncated: true,
-    });
-    expect(sanitizeToolInput("apply_patch", { command: long }).command).toHaveLength(200);
+  it("redacts Bash/apply_patch commands like the other agents", () => {
+    const cmd = "curl -H 'Authorization: Bearer sk-SECRETTOKEN123456789' https://x.example/a?k=SECRETVALUE";
+    const out = sanitizeToolInput("Bash", { command: cmd });
+    expect(out.command).toBe(redactCommand(cmd).command);
+    expect(JSON.stringify(out)).not.toContain("SECRETTOKEN");
+    expect(JSON.stringify(sanitizeToolInput("apply_patch", { command: cmd }))).not.toContain("SECRETTOKEN");
   });
 
   it("drops non-allowlisted keys", () => {
