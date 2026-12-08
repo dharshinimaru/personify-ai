@@ -96,7 +96,7 @@ export function knownRepos(store: Store, rules: Rule[]): Set<string> {
     if (r.scope.kind === "repo" || r.scope.kind === "repo_phase") out.add(r.scope.repo);
   }
   try {
-    for (const d of store.listDecisions()) if (d.context.repo) out.add(d.context.repo);
+    for (const repo of store.decisionRepos()) out.add(repo);
   } catch {
     /* optional */
   }

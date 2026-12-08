@@ -46,6 +46,12 @@ export async function loadEngine(store?: Store): Promise<EngineHandle> {
         } catch {
           // engine keeps its own default deps
         }
+        // Build the decision model now, so the first hook of the day doesn't pay for it.
+        try {
+          (await import("../v3/consult.js")).modelFor(store);
+        } catch {
+          // built on first use instead
+        }
       }
       return mod.handle as EngineHandle;
     }

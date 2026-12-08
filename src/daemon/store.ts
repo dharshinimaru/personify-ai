@@ -74,6 +74,7 @@ export function defaultDbPath(): string {
 export interface DecisionFilter {
   type?: DecisionType;
   taskId?: string;
+  repo?: string;
   limit?: number;
 }
 
@@ -85,6 +86,8 @@ export interface Store {
   upsertDecision(d: Decision): void;
   getDecision(id: string): Decision | undefined;
   listDecisions(filter?: DecisionFilter): Decision[];
+  /** The repos that have decisions, without reading them. */
+  decisionRepos(): string[];
 
   upsertRule(r: Rule): void;
   listRules(opts?: { activeOnly?: boolean }): Rule[];
@@ -578,6 +581,7 @@ export function openStore(dbPath?: string): Store {
       });
     },
     getDecision: (id) => parse<Decision>(q.getDecision.get(id) as { data: string } | undefined),
+    decisionRepos: () => (db.prepare(`SELECT DISTINCT repo FROM decisions WHERE repo IS NOT NULL AND repo != ''`).all() as { repo: string }[]).map((x) => x.repo),
     listDecisions(filter = {}) {
       const where: string[] = [];
       const params: Record<string, unknown> = {};
@@ -588,6 +592,10 @@ export function openStore(dbPath?: string): Store {
       if (filter.taskId) {
         where.push("task_id = @task_id");
         params.task_id = filter.taskId;
+      }
+      if (filter.repo) {
+        where.push("repo = @repo");
+        params.repo = filter.repo;
       }
       let sql = `SELECT data FROM decisions${where.length ? " WHERE " + where.join(" AND ") : ""} ORDER BY timestamp ASC, id ASC`;
       if (filter.limit !== undefined) {

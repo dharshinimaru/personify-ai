@@ -31,7 +31,7 @@ export function objectionCategory(tool: string, input: Record<string, unknown>):
 
 /** How often the user has rewritten the agent's edits to this file: from history, plus live turns since. */
 export function userRewrites(store: Store, repo: string | undefined, path: string): number {
-  const past = rewritesOf(store.listDecisions(), repo, path);
+  const past = rewritesOf(store.listDecisions(repo ? { repo } : {}), repo, path);
   const since = past.reduce((m, d) => (d.timestamp > m ? d.timestamp : m), "");
   return past.length + store.listTurnFeedback().filter((f) => f.repo === repo && f.timestamp > since && f.userChanged.includes(path)).length;
 }
