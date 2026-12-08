@@ -387,7 +387,6 @@ export async function preReview(d: Deps, i: Input, st: SessionLike, send: boolea
   const why = reasons(m, raw).filter((x) => !st.allowed?.includes(x.feature));
   const threshold = preThreshold(d.store);
   const mayBlock = send && p >= threshold && why.length > 0 && st.loops < MAX_LOOPS && earned(d.store, "done", event.repo);
-  const handedOff = !mayBlock && why.length > 0 && p >= 0.5;
   const id = `pre:${event.id}`;
   const rec: V3Record = {
     ...toRecord({ id: event.id, ts: event.timestamp, ...(event.repo ? { repo: event.repo } : {}), sessionId: event.sessionId, raw, y: 0, w: SOURCE_WEIGHT.live }, "live"),
@@ -400,7 +399,9 @@ export async function preReview(d: Deps, i: Input, st: SessionLike, send: boolea
     confidence: Math.round(Math.max(p, 1 - p) * 1000) / 1000,
     unsure: p > 0.3 && p < 0.7,
     worth: why.length > 0 && p >= 0.3,
-    reason: why.length ? (mayBlock ? `you'd reject this: ${why.map((x) => x.feature).join(", ")}` : `${handedOff ? "handed off with concerns" : "predicted"}: ${why.map((x) => x.feature).join(", ")}`) : "looks like work they accept",
+    reason: mayBlock
+      ? `sent back, you'd likely reject this: ${why.map((x) => x.feature).join(", ")}`
+      : `${p >= 0.5 ? "handed off, you may send this back" : "handed off, you'll likely accept"} (${Math.round(p * 100)}% sent back)${why.length ? `; concerns: ${why.map((x) => x.feature).join(", ")}` : ""}`,
     ...(mayBlock ? {} : { shadow: true }),
   };
   delete (rec as Partial<V3Record>).choice; // labelled by the user's next message

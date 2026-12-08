@@ -388,7 +388,7 @@ async function onEvent(d: ConsultDeps, i: ConsultInput, st: SessionState, model:
           const context = redactSummary(`asked judge: ${situation}`, 140);
           const pred = predict(model, { kind, ...(event.repo ? { repo: event.repo } : {}), context: redactSummary(situation, 160), ts: event.timestamp });
           const outcome: V3Outcome = !pred.abstain && pred.pick === "check" ? "hold" : !pred.abstain && pred.pick === "proceed" && earned(d.store, kind, event.repo) ? "proceed" : "ask";
-          log(d, event, arm, { outcome, reason: "the agent asked what you'd do", kind, context, pred, ms: done(), worth: pred.abstain || outcome !== "proceed", shadow: false });
+          log(d, event, arm, { outcome, reason: outcome === "hold" ? "the agent asked judge: you'd likely say no" : outcome === "proceed" ? "the agent asked judge: you'd likely let it stand" : `the agent asked judge and was told to ask you (${pred.abstain ? "unsure" : "this kind isn't turned on"})`, kind, context, pred, ms: done(), worth: pred.abstain || outcome !== "proceed", shadow: false });
         }
         return res;
       }
