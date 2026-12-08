@@ -19,7 +19,7 @@ import type { ScoringEngine } from "../daemon/localScoring.js";
 import type { Store } from "../daemon/store.js";
 import { isReadOnlyBash } from "../engine/activity.js";
 import { selectInjectableRules } from "../engine/doneCheck.js";
-import { scopeContext, type RepoInfo } from "../engine/repoScope.js";
+import { repoFromCwd, scopeContext, type RepoInfo } from "../engine/repoScope.js";
 import { splitGoal, taskIdFor } from "../engine/taskGoal.js";
 import { redactSummary } from "../ingest/decisions.js";
 import { relPath } from "../ingest/episodes.js";
@@ -479,6 +479,9 @@ async function onEvent(d: ConsultDeps, i: ConsultInput, st: SessionState, model:
     }
 
     case "stop": {
+      if (existing.action === "deny" && send) {
+        log(d, event, arm, { outcome: "steer", reason: "sent back before finishing (your done rules, a question, or the work check)", kind: "done", context: "stopped the agent from finishing", ms: done(), path: "none", worth: true, suffix: ":sentback" });
+      }
       const r = await preReview(d, i, st, send, arm);
       if (r.block && send) res.override = { action: "deny", reason: r.block, allowLoop: true, v3: true };
       return res;
@@ -486,6 +489,17 @@ async function onEvent(d: ConsultDeps, i: ConsultInput, st: SessionState, model:
 
     default:
       return res;
+  }
+}
+
+/** A permission prompt the daemon answered "allow" for the user: a decision made for them, so it is in the log. */
+export function logAnswered(store: Store, event: AgentEvent): void {
+  try {
+    const repo = repoFromCwd(event.cwd, event.repo).repo;
+    const a = actionOf(event);
+    log({ store }, repo ? { ...event, repo } : event, "on", { outcome: "proceed", reason: "answered the permission prompt for you", kind: a.kind, context: a.context, ms: 0, path: "none", worth: false, suffix: ":answered" });
+  } catch {
+    /* logging must never cost the hook */
   }
 }
 

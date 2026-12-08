@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { openStore } from "../../src/daemon/store.js";
 import { autoCommand } from "../../src/cli/auto.js";
+import { logAnswered } from "../../src/v3/consult.js";
+import { callsOf } from "../../src/v3/log.js";
 import { armFor, bootstrapDiff, startExperiment } from "../../src/v3/experiment.js";
 import { explicitAllowances } from "../../src/v3/explicit.js";
 import { labelPending } from "../../src/v3/label.js";
@@ -114,5 +116,14 @@ describe("auto on a decision kind", () => {
     } finally {
       t.cleanup();
     }
+  });
+});
+
+describe("the log holds what was answered for you", () => {
+  it("records an auto-answered prompt, and your next message doesn't count it as a model guess", () => {
+    const store = openStore(":memory:");
+    logAnswered(store, { id: "p1", agent: "claude_code", kind: "permission_request", sessionId: "s", timestamp: new Date().toISOString(), cwd: "/x", tool: { name: "Bash", input: { command: "git commit" } } });
+    expect(callsOf(store, "s")).toMatchObject([{ outcome: "proceed", reason: "answered the permission prompt for you", kind: "git" }]);
+    expect(labelPending(store, "s", "no, revert that")).toBe(0);
   });
 });

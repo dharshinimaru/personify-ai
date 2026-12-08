@@ -30,6 +30,7 @@ import { noteAnswered, notifyFirstAnswer } from "./firstAnswer.js";
 import { repoFromCwd } from "../engine/repoScope.js";
 import { armFor } from "../v3/experiment.js";
 import { endSession } from "../v3/log.js";
+import { logAnswered } from "../v3/consult.js";
 import { buildReinjectContext } from "./contextKeeper.js";
 import { loadDogfood, type Dogfood } from "./dogfood.js";
 import {
@@ -247,6 +248,7 @@ async function otherAgentPermission(raw: AgentEvent, req: EventRequest, action: 
       if (await tracker.answerPermission(event, payload)) {
         deps.log?.(`auto-answered permission type=${autoType} agent=${raw.agent}`);
         noteAnswered(store!);
+        logAnswered(store!, event);
         return { action: "answer", answer: "allow", decisionId: "auto" };
       }
       return null; // the live decide recorded the prompt; you answer it
@@ -356,6 +358,7 @@ export async function handleEvent(
         if (await deps.dogfood.answerPermission(event, req.payload)) {
           deps.log?.(`auto-answered permission type=${autoType}`);
           noteAnswered(store!);
+          logAnswered(store!, event);
           notifyFirstAnswer(store!, deps.dogfood.logDir, event, deps.notifier ?? defaultNotifier, deps.log);
           return formatClaudeCode(req.nativeEvent, { action: "answer", answer: "allow", decisionId: "auto" });
         }

@@ -23,7 +23,7 @@ export function labelPending(store: Store, sessionId: string, prompt: unknown, l
   if (!side) return 0;
   const open = store
     .listV3({ sessionId, source: "live" })
-    .filter((r) => r.choice === undefined && r.event !== "session_start" && r.event !== "prompt_submit" && r.event !== "pre_compact" && !(r.outcome === "steer" && /drift/.test(r.reason ?? "")));
+    .filter((r) => r.choice === undefined && r.event !== "session_start" && r.event !== "prompt_submit" && r.event !== "pre_compact" && r.pCheck !== undefined && !(r.outcome === "steer" && /drift/.test(r.reason ?? "")));
   // One reaction is one lesson per kind, however many tool calls the turn had: the weight is shared.
   const per = new Map<string, number>();
   const group = (r: V3Record): string => `${r.kind}${r.features.prereview ? ":pre" : ""}`;
