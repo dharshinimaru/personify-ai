@@ -359,7 +359,7 @@ export async function handleEvent(
     }
     if (back && action.action === "allow") action = { action: "inform", message: back };
     if ((event.kind === "stop" || event.kind === "notification") && action.action === "allow") notifyAway(store, deps, event);
-    return formatClaudeCode(req.nativeEvent, action, { stopHookActive });
+    return formatClaudeCode(req.nativeEvent, action, { stopHookActive: stopHookActive && !(action.action === "deny" && action.allowLoop) });
   } catch {
     return NOOP;
   }

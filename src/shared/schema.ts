@@ -238,10 +238,10 @@ export interface UserSettings {
  */
 export type HookAction =
   | { action: "allow" } // let it through, do nothing
-  | { action: "deny"; reason: string } // block a tool call; reason is shown to the agent
-  | { action: "inject"; context: string } // add text to the agent's context
+  | { action: "deny"; reason: string; allowLoop?: boolean; v3?: boolean } // block a tool call; reason is shown to the agent. allowLoop: a Stop block may repeat (pre-review, max 2)
+  | { action: "inject"; context: string; v3?: boolean } // add text to the agent's context
   | { action: "answer"; answer: string; decisionId: string } // answer the agent as the user
-  | { action: "escalate"; question: string; decisionId: string } // ping the user, let the agent wait
+  | { action: "escalate"; question: string; decisionId: string; v3?: boolean } // ping the user, let the agent wait
   | { action: "inform"; message: string }; // shown to the USER (not the agent), e.g. the away summary
 
 /** Native output the hook shim prints. Shapes differ per agent; daemon/format produces it. */

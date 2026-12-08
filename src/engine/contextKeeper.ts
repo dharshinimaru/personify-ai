@@ -12,17 +12,15 @@ import type { Store } from "../daemon/store.js";
 import { redactSummary } from "../ingest/decisions.js";
 import { selectInjectableRules } from "./doneCheck.js";
 import { scopeContext } from "./repoScope.js";
+import { judgeInstruction } from "../v3/instruction.js";
 import { splitGoal, taskIdFor } from "./taskGoal.js";
 
 export const MAX_LINES = 20;
 const MAX_RULES = 5;
 const LINE = 160;
 
-/** Two lines: when to call `judge`. Only said if the tool exists, so it costs nothing where it doesn't. */
-const JUDGE_LINES = [
-  "Before you choose an approach, widen scope, take a risky action, or decide whether to ask, call the personify `judge` tool if you have it",
-  "(risk, approach, diff_summary or question). act = go ahead, ask = ask them, hold = not without them.",
-];
+/** Two lines: when to call `judge`, naming every decision kind. Only said if the tool exists, so it costs nothing where it doesn't. */
+const JUDGE_LINES = judgeInstruction();
 
 const BUILTIN_RED_LINE = "Never read or touch credentials (.env, keys, ssh, keychain); ask the user instead.";
 

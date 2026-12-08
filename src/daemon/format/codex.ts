@@ -3,8 +3,9 @@ import type { HookAction, NativeHookOutput } from "../../shared/schema.js";
 const NOOP: NativeHookOutput = { exitCode: 0 };
 
 /**
- * One thing is ever said to Codex: "allow", on a PermissionRequest of a kind you turned on.
- * Everything else fails open: `{ exitCode: 0 }` with no stdout. Never throws.
+ * Said to Codex: "allow" on a PermissionRequest of a kind you turned on; and (v3) a steer as context
+ * (SessionStart, UserPromptSubmit, PreToolUse, PostToolUse), a hold as a PreToolUse deny, and a pre-review
+ * as a Stop block. Everything else fails open: `{ exitCode: 0 }` with no stdout. Never throws.
  *
  * Per https://developers.openai.com/codex/hooks, these events could later
  * support deny / inject / continue (not used while watch-only):
@@ -37,6 +38,22 @@ export function format(nativeEvent: string, action: HookAction): NativeHookOutpu
   try {
     if (nativeEvent === "PermissionRequest" && action?.action === "answer" && action.answer === "allow" && action.decisionId === "auto") {
       return { stdout: JSON.stringify({ hookSpecificOutput: { hookEventName: "PermissionRequest", decision: { behavior: "allow" } } }), exitCode: 0 };
+    }
+    // Steers, holds and pre-review from the v3 consult only (documented hook outputs; not yet verified live
+    // against a running Codex). Everything else Personify decides stays unsaid to Codex.
+    if (!action || !("v3" in action) || action.v3 !== true) return NOOP;
+    if (action && (nativeEvent === "SessionStart" || nativeEvent === "UserPromptSubmit") && action.action === "inject" && action.context) {
+      return { stdout: action.context, exitCode: 0 };
+    }
+    if (action && (nativeEvent === "PreToolUse" || nativeEvent === "PostToolUse") && action.action === "inject" && action.context) {
+      return { stdout: JSON.stringify({ hookSpecificOutput: { hookEventName: nativeEvent, additionalContext: action.context } }), exitCode: 0 };
+    }
+    if (action && nativeEvent === "PreToolUse" && (action.action === "escalate" || action.action === "deny")) {
+      const reason = action.action === "escalate" ? `Waiting on the user to approve: ${action.question}` : action.reason;
+      if (reason) return { stdout: JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason } }), exitCode: 0 };
+    }
+    if (action && nativeEvent === "Stop" && action.action === "deny" && action.reason) {
+      return { stdout: JSON.stringify({ decision: "block", reason: action.reason }), exitCode: 0 };
     }
   } catch {
     /* fail open */

@@ -243,7 +243,7 @@ export interface BuildOptions {
 
 /** Trainable records, oldest first, are the pool; calibrators are fit on the newest CAL_WINDOW of them, each predicted from the records before it. */
 export function buildModel(records: V3Record[], opts: BuildOptions = {}): V3Model {
-  const sorted = records.filter(isTrainable).sort((a, b) => a.ts.localeCompare(b.ts) || a.id.localeCompare(b.id));
+  const sorted = records.filter((r) => isTrainable(r) && !r.features.prereview).sort((a, b) => a.ts.localeCompare(b.ts) || a.id.localeCompare(b.id));
   const items = sorted.map(toItem);
   const byKind = index(items);
   const base = { items, byKind };

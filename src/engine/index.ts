@@ -39,6 +39,7 @@ import { changedPath, changesSomething, describeChange, objectionCategory, objec
 import { rewriteNote } from "../ingest/rewrites.js";
 import { answerReason, neverAnswerReason, pastAnswers, questionCategory, questionFromText, questionsFromTool, scoreQuestion, type AgentQuestion } from "./behaviour/question.js";
 import { recordTurnFeedback, stampAgentFiles } from "./turnFeedback.js";
+import { consult } from "../v3/consult.js";
 import { labelWork, markSentBack, openWork, type WorkStop } from "./behaviour/workLive.js";
 
 export interface EngineDeps {
@@ -330,7 +331,7 @@ async function onChange(d: EngineDeps, event: AgentEvent, raw: unknown, info: Re
   return { action: "deny", reason };
 }
 
-export async function handle(rawEvent: AgentEvent, raw: unknown): Promise<HookAction> {
+async function handleCore(rawEvent: AgentEvent, raw: unknown): Promise<HookAction> {
   try {
     // Repo = git root of the event's cwd (a subdirectory of a repo is that repo).
     const info = repoFromCwd(rawEvent.cwd, rawEvent.repo);
@@ -421,5 +422,24 @@ export async function handle(rawEvent: AgentEvent, raw: unknown): Promise<HookAc
     }
   } catch {
     return ALLOW;
+  }
+}
+
+/**
+ * Every hook event: the engine's own checks first (red lines, done check, questions, work you'd reject),
+ * then the v3 consult, which asks the decision model and may add a steer, an up-front question batch,
+ * a pre-review, or an ask. It never weakens what the engine decided. Fails open.
+ */
+export async function handle(rawEvent: AgentEvent, raw: unknown): Promise<HookAction> {
+  const existing = await handleCore(rawEvent, raw);
+  try {
+    const d = getDeps();
+    if (!d) return existing;
+    const info = repoFromCwd(rawEvent.cwd, rawEvent.repo);
+    const event: AgentEvent = info.repo ? { ...rawEvent, repo: info.repo } : rawEvent;
+    const scoring = d.scoring ?? (d.llm ? new OllamaScoringEngine(d.llm) : undefined);
+    return await consult({ store: d.store, ...(scoring ? { scoring } : {}), name: name(d) }, { event, raw, info, existing });
+  } catch {
+    return existing;
   }
 }

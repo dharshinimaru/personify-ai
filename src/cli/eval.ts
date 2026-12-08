@@ -20,6 +20,13 @@ import { EVAL_KEY, renderEval, type EvalSummary } from "./evalStats.js";
 import { memoEngine } from "./replayCmd.js";
 import { USER_ID } from "./init.js";
 import type { CliEnv } from "./env.js";
+import { evalKinds, renderKindTable, type KindEval } from "../v3/evalKinds.js";
+import { historyRecords, saveHistory } from "../v3/history.js";
+import { loadRecords } from "../v3/record.js";
+import { localP } from "../v3/local.js";
+import { selectActiveRules } from "../engine/doneCheck.js";
+
+export const KIND_EVAL_KEY = "v3_kind_eval";
 
 export interface EvalDeps {
   llm?: LlmClient;
@@ -31,7 +38,7 @@ export interface EvalDeps {
   log?: (line: string) => void;
 }
 
-const USAGE = "usage: personify eval [--limit N] [--dry-run] [--json <file>]";
+const USAGE = "usage: personify dev eval [--limit N] [--dry-run] [--json <file>] [--kinds] [--model]";
 
 export async function evalCommand(args: string[], env: CliEnv, deps: EvalDeps = {}): Promise<{ code: number; lines: string[] }> {
   const value = (flag: string): string | undefined => (args.includes(flag) ? args[args.indexOf(flag) + 1] : undefined);
@@ -46,7 +53,10 @@ export async function evalCommand(args: string[], env: CliEnv, deps: EvalDeps = 
 
   const store = openSnapshotStore(env.dbPath);
   let history: SessionHistory[];
-  let summary: EvalSummary;
+  let summary: EvalSummary | undefined;
+  let kinds: KindEval | undefined;
+  let kindRecords: ReturnType<typeof historyRecords> = [];
+  const kindsOnly = args.includes("--kinds");
   try {
     const included = store.getSettings(USER_ID)?.includedRepos ?? [];
     history = await loadHistory(env, included);
@@ -56,6 +66,7 @@ export async function evalCommand(args: string[], env: CliEnv, deps: EvalDeps = 
       for (const s of extractDecisionsBySession(turns, { userId: "local" })) for (const d of s.decisions) sessionOf.set(d.id, s.sessionId);
     }
     let last = "";
+    if (!kindsOnly) {
     const out = await runEval({
       store, history, sessionOf, llm, scoring, baseline, dir: env.personifyDir,
       ...(limit ? { limit } : {}),
@@ -71,21 +82,35 @@ export async function evalCommand(args: string[], env: CliEnv, deps: EvalDeps = 
       kinds: out.kinds,
       ...(out.quizBlock ? { quizBlock: out.quizBlock } : {}),
     };
+    }
+    // The per-kind table: history records plus everything labelled in the store.
+    const seen = new Set<string>();
+    const recs = [...historyRecords(history), ...loadRecords(store)].filter((r) => !seen.has(r.id) && seen.add(r.id));
+    const rules = selectActiveRules(store.listRules({ activeOnly: true }), undefined, 8);
+    kinds = await evalKinds(recs, {
+      ...(args.includes("--model") ? { local: (r) => localP(scoring, { kind: r.kind, ...(r.repo ? { repo: r.repo } : {}), context: r.context }, rules), modelCap: 60, onProgress: (i, n) => { if (i % 50 === 0) log(`model ${i}/${n}`); } } : {}),
+    });
+    kindRecords = historyRecords(history);
   } finally {
     store.close();
   }
 
-  const lines = renderEval(summary);
+  const lines = summary ? renderEval(summary) : [];
+  if (kinds) lines.push("", ...renderKindTable(kinds));
   // Written first: a run takes a while, and saving can fail (a read-only database, a full disk).
   const json = value("--json");
-  if (json) writeFileSync(json, `${JSON.stringify(summary, null, 2)}\n`, { mode: 0o600 });
+  if (json) writeFileSync(json, `${JSON.stringify({ ...(summary ?? {}), ...(kinds ? { kindTable: kinds } : {}) }, null, 2)}\n`, { mode: 0o600 });
   if (!args.includes("--dry-run")) {
     try {
       const real = openStore(env.dbPath);
       try {
-        real.setKv(EVAL_KEY, JSON.stringify(summary));
-        saveWorkHistory(real, history);
-        real.setKv(CHOICE_RECORD_KEY, JSON.stringify(aggregateChoices(choicePoints(history))));
+        if (summary) {
+          real.setKv(EVAL_KEY, JSON.stringify(summary));
+          saveWorkHistory(real, history);
+          real.setKv(CHOICE_RECORD_KEY, JSON.stringify(aggregateChoices(choicePoints(history))));
+        }
+        if (kinds) real.setKv(KIND_EVAL_KEY, JSON.stringify(kinds));
+        saveHistory(real, kindRecords);
       } finally {
         real.close();
       }

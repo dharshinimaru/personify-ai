@@ -56,9 +56,13 @@ describe("catching work you'd reject", () => {
     const r = rig({ llm: objector(0.99, ["g"]) }, [{ kind: "action", action: "add_dependency" }]);
     r.store.upsertRule(rule("g", { decisionType: "library_choice" }));
     r.on("objection:library_choice");
-    for (const command of ["git status", "npm install zod", "rm -rf build"]) {
+    for (const command of ["git status", "rm -rf build"]) {
       expect(await r.send("PreToolUse", { tool_name: "Bash", tool_input: { command } })).toBeNull();
     }
+    // A red line is held for the user (v3: "hold, always"), never answered or denied by the objection check.
+    const held = await r.send("PreToolUse", { tool_name: "Bash", tool_input: { command: "npm install zod" } });
+    expect(held!.hookSpecificOutput.permissionDecision).toBe("ask");
+    expect(held!.hookSpecificOutput.permissionDecisionReason).toContain("Red line (add dependency)");
     expect(caught(r)).toEqual([]);
   });
 

@@ -101,7 +101,14 @@ export function formatClaudeCode(
         }
         return { exitCode: 0 };
 
-      // PreCompact (snapshot stored by daemon), PostToolUse, SessionEnd,
+      case "PostToolUse":
+        // A steer or re-anchor for the next step. (PostToolUse can't undo anything, so only inject.)
+        if (action.action === "inject" && action.v3 && nonEmpty(action.context)) {
+          return json({ hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: action.context } });
+        }
+        return { exitCode: 0 };
+
+      // PreCompact (snapshot stored by daemon), SessionEnd,
       // Notification, and unknown events: no output.
       default:
         return { exitCode: 0 };

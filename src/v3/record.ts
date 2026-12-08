@@ -6,8 +6,9 @@
  * Multi-option picks (the quiz) keep their options and pick, and are mapped onto the binary target for
  * the consult model.
  */
-import type { AgentName } from "../shared/schema.js";
-import type { ExtraLabel } from "../engine/behaviour/workTypes.js";
+import type { AgentName, Decision } from "../shared/schema.js";
+import type { ExtraLabel, WorkRecord } from "../engine/behaviour/workTypes.js";
+import type { Store } from "../daemon/store.js";
 import type { ChoicePoint } from "../cli/choices.js";
 import { CAUTIOUS } from "../cli/quizPredict.js";
 import { redactSummary } from "../ingest/decisions.js";
@@ -53,8 +54,15 @@ export interface V3Record {
   reason?: string;
   /** The call was only recorded: the kind hasn't earned trust, so nothing was sent to the agent. */
   shadow?: boolean;
+  /** Below the kind's confidence threshold when it was made: it would rather have asked. */
+  unsure?: boolean;
   /** Uncertain, or the harness steered or stopped: worth the user's eye. */
   worth?: boolean;
+  /** How long the consult took, and which path scored it. */
+  ms?: number;
+  path?: "fast" | "model" | "none";
+  /** The experiment arm the session was in. */
+  arm?: "on" | "off";
   /** The user's verdict on this call (`personify review`). */
   verdict?: "right" | "wrong";
   /** What they would have done instead, in their words (redacted). */
@@ -109,4 +117,60 @@ export function fromLabel(l: ExtraLabel): V3Record | undefined {
     source: l.source === "pr_review" ? "pr_review" : "quiz",
     weight: SOURCE_WEIGHT[l.source === "pr_review" ? "pr_review" : "quiz"],
   };
+}
+
+/** A labelled decision (permission prompt, done claim, ...): accepted → proceed; rejected, interrupted or corrected → check. Unlabelled and noise rows are left out. */
+export function fromDecision(d: Decision): V3Record | undefined {
+  if (d.chosenBy === "model_shadow") return undefined;
+  const kind = kindOf(d.type);
+  if (!kind) return undefined;
+  let choice: string | undefined;
+  if (d.chosen === "accept") choice = OPT_PROCEED;
+  else if (d.chosen === "reject" || d.chosen === "interrupted" || d.signal === "correction" || d.signal === "revert") choice = OPT_CHECK;
+  if (!choice) return undefined;
+  const source: V3Source = d.source === "live" ? "live" : d.source === "history" ? "history" : "quiz";
+  const tool = d.options.find((o) => o.startsWith("tool="));
+  return {
+    id: `d:${d.id}`,
+    kind,
+    ...(d.context.repo ? { repo: d.context.repo } : {}),
+    ts: d.timestamp,
+    context: clean(d.proposed ?? tool ?? d.type),
+    features: tool ? { tool: tool.slice(5) } : {},
+    options: BINARY,
+    choice,
+    source,
+    weight: SOURCE_WEIGHT[source],
+  };
+}
+
+/** A turn that changed files and what the user did next: accepted → proceed; edited or rejected → check. */
+export function fromWork(w: WorkRecord): V3Record | undefined {
+  if (!w.label) return undefined;
+  const wide = w.files.length >= 4 || w.created >= 2;
+  const source: V3Source = w.source === "history" ? "history" : "live";
+  return {
+    id: `w:${w.id}`,
+    kind: wide ? "scope" : "approach",
+    ...(w.repo ? { repo: w.repo } : {}),
+    sessionId: w.sessionId,
+    ts: w.ts,
+    context: clean(w.summary),
+    features: { files: w.files.length, created: w.created },
+    options: BINARY,
+    choice: w.label === "accept" ? OPT_PROCEED : OPT_CHECK,
+    source,
+    weight: SOURCE_WEIGHT[source],
+  };
+}
+
+/** Everything the model may learn from, deduplicated: the v3 table plus labelled decisions, work turns, quiz and PR-review labels. */
+export function loadRecords(store: Pick<Store, "listV3" | "listDecisions" | "listWork" | "listLabels">): V3Record[] {
+  const out = new Map<string, V3Record>();
+  const add = (r: V3Record | undefined): void => void (r && !out.has(r.id) && out.set(r.id, r));
+  for (const r of store.listV3()) add(r);
+  for (const d of store.listDecisions()) add(fromDecision(d));
+  for (const w of store.listWork()) add(fromWork(w));
+  for (const l of store.listLabels()) add(fromLabel(l));
+  return [...out.values()].sort((a, b) => a.ts.localeCompare(b.ts) || a.id.localeCompare(b.id));
 }

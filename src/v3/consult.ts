@@ -1,0 +1,468 @@
+/**
+ * The consult layer: every hook event asks the decision model, and what comes back is one of four things.
+ *
+ *   proceed  silent
+ *   steer    one line to the agent through its context channel ("you've pushed back on 3 of 4 changes like this")
+ *   ask      route to the user (the agent's own prompt), only for kinds that earned it; otherwise recorded as shadow
+ *   hold     a red line. Always.
+ *
+ * Every call is logged (v3_decisions, source "live"); the user's next message labels it. With the
+ * experiment's "off" arm everything is computed and logged but nothing is sent.
+ *
+ * Speed: the fast path is the model's history prior and calibrator (src/v3/model.ts), no I/O beyond one
+ * kv read and one row write. The local model runs only when the fast path is unsure and its weight is
+ * above zero; PostToolUse never waits for it.
+ */
+import { performance } from "node:perf_hooks";
+import { neverAutoReason, permissionType } from "../daemon/autoAnswer.js";
+import type { ScoringEngine } from "../daemon/localScoring.js";
+import type { Store } from "../daemon/store.js";
+import { isReadOnlyBash } from "../engine/activity.js";
+import type { RepoInfo } from "../engine/repoScope.js";
+import { splitGoal, taskIdFor } from "../engine/taskGoal.js";
+import { redactSummary } from "../ingest/decisions.js";
+import { relPath } from "../ingest/episodes.js";
+import type { AgentEvent, HookAction, Rule } from "../shared/schema.js";
+import { armFor } from "./experiment.js";
+import { recordLatency } from "./latency.js";
+import { localP } from "./local.js";
+import { addRecord, buildModel, predict, type Prediction, type V3Model } from "./model.js";
+import { labelPending } from "./label.js";
+import { judgeInstruction } from "./instruction.js";
+import { hasTodo, preReview } from "./prereview.js";
+import { explicitAllowances } from "./explicit.js";
+import { preflight } from "./preflight.js";
+import { loadRecords, SOURCE_WEIGHT, type V3Outcome, type V3Record } from "./record.js";
+import { loadSession, mayPlainSteer, noteSteer, saveSession, type SessionState } from "./session.js";
+import { DECISION_KINDS, KIND_LABEL, kindOf, kindOfAction, type DecisionKind } from "./taxonomy.js";
+import { earned } from "./trust.js";
+
+export interface ConsultDeps {
+  store: Store;
+  scoring?: ScoringEngine;
+  /** What agents call the user. */
+  name?: string;
+  /** How long the model path may take on a blocking event. */
+  modelMs?: number;
+}
+
+/**
+ * Re-anchor the agent on the goal and the top preferences every this many tool calls. 25 is the 75th
+ * percentile of tool calls per turn in the founder's history (143 turns: median 8, p75 25, p90 61), so
+ * three turns in four never see a re-anchor and only long runs do. The history showed no rise in
+ * push-back with turn length (too few long turns to say), so this is a cost choice, not a measured optimum.
+ */
+export const DRIFT_EVERY = 25;
+export const MODEL_DEADLINE_MS = 600;
+/** Kinds where an unsure model should ask rather than quietly proceed. */
+export const ASK_WHEN_UNSURE: ReadonlySet<DecisionKind> = new Set(["risk", "dependency", "git", "scope", "ask_or_proceed"]);
+
+const ROUTINE = new Set(["Read", "Grep", "Glob", "LS", "NotebookRead", "TodoWrite", "TodoRead", "WebSearch", "WebFetch", "BashOutput", "KillShell", "ToolSearch", "Skill"]);
+const FILE_TOOLS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit", "apply_patch"]);
+const str = (v: unknown): string => (typeof v === "string" ? v : "");
+
+// ─── the model, cached per store ────────────────────────────────────
+
+const models = new WeakMap<Store, { model: V3Model; at: number; added: number }>();
+const REFIT_AFTER = 200;
+
+export function modelFor(store: Store): V3Model {
+  const hit = models.get(store);
+  if (hit && hit.added < REFIT_AFTER) return hit.model;
+  const blend = Number(store.getKv("v3_blend") ?? 0);
+  const model = buildModel(loadRecords(store), { blend: Number.isFinite(blend) ? blend : 0 });
+  models.set(store, { model, at: Date.now(), added: 0 });
+  return model;
+}
+
+/** A freshly labelled record joins the pool at once; calibrators refit after REFIT_AFTER of them. */
+export function learn(store: Store, r: V3Record): void {
+  const hit = models.get(store);
+  if (!hit) return;
+  addRecord(hit.model, r);
+  hit.added++;
+}
+
+/** Forget the cached model (after a review recalibrates a kind). */
+export const refresh = (store: Store): void => void models.delete(store);
+
+// ─── what the agent is doing ────────────────────────────────────────
+
+export interface Action {
+  kind: DecisionKind;
+  /** Redacted one-liner. */
+  context: string;
+  routine: boolean;
+}
+
+export function actionOf(event: AgentEvent): Action {
+  const t = event.tool;
+  if (!t) return { kind: "approach", context: "", routine: true };
+  const path = str(t.input.file_path) || str(t.input.path) || str(t.input.notebook_path);
+  const rel = path ? relPath(path, event.cwd) : undefined;
+  const command = str(t.input.command);
+  const routine = ROUTINE.has(t.name) || (/^(Bash|Shell)$/.test(t.name) && command !== "" && isReadOnlyBash(command));
+  const kind = kindOfAction({ tool: t.name, ...(command ? { command } : {}), ...(rel ? { path: rel } : {}), ...(t.name === "Write" ? { created: true } : {}) });
+  const what = command ? `ran: ${command}` : rel ? `${t.name === "Write" ? "wrote" : FILE_TOOLS.has(t.name) ? "edited" : t.name.toLowerCase()}: ${rel}` : t.name.toLowerCase();
+  return { kind, context: redactSummary(what, 140), routine };
+}
+
+// ─── log ────────────────────────────────────────────────────────────
+
+interface Logged {
+  outcome: V3Outcome;
+  reason: string;
+  kind: DecisionKind;
+  context: string;
+  pred?: Prediction;
+  shadow?: boolean;
+  path?: "fast" | "model" | "none";
+  ms: number;
+  worth?: boolean;
+}
+
+function log(d: ConsultDeps, event: AgentEvent, arm: "on" | "off", o: Logged): V3Record {
+  const rec: V3Record = {
+    id: `v3:${event.id}`,
+    kind: o.kind,
+    ...(event.repo ? { repo: event.repo } : {}),
+    sessionId: event.sessionId,
+    ts: event.timestamp,
+    context: o.context,
+    features: o.pred ? { level: o.pred.prior.level, n: Math.round(o.pred.prior.n * 10) / 10, kind_n: o.pred.prior.kindN } : {},
+    options: ["proceed", "check"],
+    source: "live",
+    weight: SOURCE_WEIGHT.live,
+    agent: event.agent,
+    event: event.kind,
+    outcome: o.outcome,
+    ...(o.pred ? { pCheck: Math.round(o.pred.pCheck * 1000) / 1000, confidence: Math.round(o.pred.confidence * 1000) / 1000, unsure: o.pred.abstain } : {}),
+    reason: o.reason,
+    ...(o.shadow || arm === "off" ? { shadow: true } : {}),
+    worth: o.worth ?? (o.pred?.abstain === true || o.outcome !== "proceed"),
+    ms: Math.round(o.ms * 100) / 100,
+    path: o.path ?? "fast",
+    arm,
+  };
+  try {
+    d.store.upsertV3(rec);
+  } catch {
+    /* logging must never cost the hook */
+  }
+  return rec;
+}
+
+// ─── text for the agent ─────────────────────────────────────────────
+
+const name = (d: ConsultDeps): string => d.name ?? "the user";
+
+function rulesFor(store: Store, kind: DecisionKind, repo?: string): Rule[] {
+  try {
+    return store.listRules({ activeOnly: true }).filter((r) => kindOf(r.decisionType) === kind && (r.scope.kind === "global" || ("repo" in r.scope && r.scope.repo === repo)));
+  } catch {
+    return [];
+  }
+}
+
+/** "The same steer" is the same kind and rule, whatever the counts have moved to. */
+export const steerKey = (d: ConsultDeps, kind: DecisionKind, repo: string | undefined): string => `${kind}|${rulesFor(d.store, kind, repo)[0]?.id ?? ""}`;
+
+export function steerText(d: ConsultDeps, p: Prediction, repo: string | undefined): string {
+  const rule = rulesFor(d.store, p.kind, repo)[0];
+  const seen = `${Math.round(p.prior.check)} of ${Math.max(Math.round(p.prior.check), Math.round(p.prior.n))}`;
+  return `Personify: ${name(d)} has pushed back on ${seen} ${KIND_LABEL[p.kind]} choices like this${repo ? ` (in ${repo})` : ""}.${rule ? ` Their rule: "${redactSummary(rule.text, 120)}".` : ""} Take the smaller option, or check with them first.`;
+}
+
+function topPreferences(store: Store, repo: string | undefined, k = 3): string[] {
+  try {
+    return store
+      .listRules({ activeOnly: true })
+      .filter((r) => r.decisionType !== "done_ness" && (r.scope.kind === "global" || ("repo" in r.scope && r.scope.repo === repo)))
+      .sort((a, b) => b.timesSeen - a.timesSeen)
+      .slice(0, k)
+      .map((r) => `- ${redactSummary(r.text, 140)}`);
+  } catch {
+    return [];
+  }
+}
+
+/** Kinds where this user usually wants a check first, here: P(check) at the kind level at or above 0.25. */
+export function watchlist(model: V3Model, repo: string | undefined, k = 3): string[] {
+  const out: { kind: DecisionKind; p: number; n: number; check: number }[] = [];
+  for (const kind of DECISION_KINDS) {
+    const pred = predict(model, { kind, ...(repo ? { repo } : {}), context: "" });
+    if (pred.prior.kindN >= 5 && pred.pCheck >= 0.25) out.push({ kind, p: pred.pCheck, n: pred.prior.kindN, check: pred.prior.check });
+  }
+  return out
+    .sort((a, b) => b.p - a.p)
+    .slice(0, k)
+    .map((x) => `${KIND_LABEL[x.kind]} (pushed back on ${Math.round(x.check)} of ${x.n} so far)`);
+}
+
+/** The goal and what to hold to: used every DRIFT_EVERY tool calls and after a compaction. */
+export function reanchor(d: ConsultDeps, sessionId: string, repo: string | undefined, model: V3Model): string {
+  const task = d.store.getTask(taskIdFor(sessionId));
+  const lines = ["Personify: staying on the task."];
+  if (task) lines.push(`Task goal: ${redactSummary(splitGoal(task.goal).goal, 160)}`);
+  const prefs = topPreferences(d.store, repo);
+  if (prefs.length) lines.push("What they want here:", ...prefs);
+  const w = watchlist(model, repo);
+  if (w.length) lines.push(`Check with them first on: ${w.join("; ")}.`);
+  return lines.length > 1 ? lines.join("\n") : "";
+}
+
+// ─── the consult ────────────────────────────────────────────────────
+
+/** The consult's own action next to what the engine already decided: never weaken it, join two blocks into one. */
+const combine = (existing: HookAction, own: HookAction): HookAction => {
+  if (existing.action === "escalate") return existing;
+  if (existing.action === "deny" && own.action === "deny") return { ...existing, reason: `${existing.reason}\n\n${own.reason}`, ...(own.allowLoop ? { allowLoop: true } : {}) };
+  if (existing.action === "deny") return existing;
+  return own;
+};
+
+/** Marks what may be said to agents that otherwise only watch (Codex), and to Claude Code after a tool ran: session context, steers, red-line holds. */
+const speak = (event: AgentEvent, a: HookAction): HookAction => {
+  if (a.action === "escalate") return { ...a, v3: true };
+  if (a.action === "inject" && (event.kind === "session_start" || a.v3)) return { ...a, v3: true };
+  return a;
+};
+
+const merge = (a: HookAction, extra: string[]): HookAction => {
+  const text = extra.filter(Boolean).join("\n");
+  if (!text) return a;
+  if (a.action === "allow") return { action: "inject", context: text, v3: true };
+  if (a.action === "inject") return { action: "inject", context: `${a.context}\n${text}`, v3: true };
+  return a;
+};
+
+async function within<T>(p: Promise<T>, ms: number): Promise<T | undefined> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([p.catch(() => undefined), new Promise<undefined>((r) => (timer = setTimeout(() => r(undefined), ms)))]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export interface ConsultInput {
+  event: AgentEvent;
+  raw: unknown;
+  info: RepoInfo;
+  /** What the existing engine decided; the consult may add to it, never weaken it. */
+  existing: HookAction;
+}
+
+/**
+ * Never throws. Returns the action to send: `existing`, plus a steer or an ask when the model has one
+ * and the session's arm and trust allow it.
+ */
+export async function consult(d: ConsultDeps, i: ConsultInput): Promise<HookAction> {
+  const t0 = performance.now();
+  const { event, existing } = i;
+  let out = existing;
+  let usedModel = false;
+  try {
+    const st = loadSession(d.store, event.sessionId);
+    st.events++;
+    const arm = armFor(d.store, event.sessionId, event.repo);
+    const send = arm === "on";
+    const model = modelFor(d.store);
+    const res = await onEvent(d, i, st, model, send);
+    usedModel = res.usedModel;
+    const hold = res.override?.action === "escalate" && res.redLine === true;
+    if (send) {
+      if (res.extra.length) out = merge(existing, res.extra);
+      if (res.override) out = combine(out, res.override);
+      out = speak(event, out);
+    } else {
+      // Off arm: everything above was computed and logged; nothing is sent except red-line holds.
+      out = existing.action === "escalate" ? speak(event, existing) : hold ? speak(event, res.override!) : { action: "allow" };
+    }
+    saveSession(d.store, event.sessionId, st);
+  } catch {
+    out = existing;
+  } finally {
+    recordLatency(event.agent, event.kind, performance.now() - t0, usedModel);
+  }
+  return out;
+}
+
+interface Result {
+  extra: string[];
+  override?: HookAction;
+  /** The override is a red-line hold: sent in either arm. */
+  redLine?: boolean;
+  usedModel: boolean;
+}
+
+async function onEvent(d: ConsultDeps, i: ConsultInput, st: SessionState, model: V3Model, send: boolean): Promise<Result> {
+  const { event, existing, info } = i;
+  const t0 = performance.now();
+  const arm = send ? "on" : "off";
+  const done = (): number => performance.now() - t0;
+  const res: Result = { extra: [], usedModel: false };
+
+  // Steers queued for an event that couldn't carry them (Cursor's pre-tool) go out on this one.
+  const carryQueued = (): void => {
+    if (event.kind === "post_tool" || event.kind === "pre_tool" || event.kind === "prompt_submit") {
+      const canCarry = event.agent !== "cursor" || event.kind === "post_tool";
+      if (canCarry && st.queued.length) res.extra.push(...st.queued.splice(0));
+    }
+  };
+
+  switch (event.kind) {
+    case "session_start": {
+      st.startedAt = event.timestamp;
+      const w = watchlist(model, event.repo);
+      // Nothing set up and nothing learned: say nothing.
+      const known = model.size > 0 || d.store.getSettings() !== undefined;
+      const lines = [...(!known || (existing.action === "inject" && existing.context.includes("`judge`")) ? [] : judgeInstruction()), ...(w.length ? [`In ${event.repo ?? "this repo"} they usually want a check first on: ${w.join("; ")}.`] : [])];
+      res.extra.push(...lines);
+      log(d, event, arm, { outcome: "proceed", reason: w.length ? `session context; watching ${w.length} kind(s)` : "session context", kind: "ask_or_proceed", context: "session start", ms: done(), path: "fast", worth: false });
+      return res;
+    }
+
+    case "prompt_submit": {
+      // The user's message is the label for what the agent did before it.
+      labelPending(d.store, event.sessionId, i.raw && typeof i.raw === "object" ? (i.raw as Record<string, unknown>).prompt : undefined, (r) => learn(d.store, r));
+      st.loops = 0;
+      st.todo = false;
+      st.allowed = explicitAllowances(i.raw && typeof i.raw === "object" ? (i.raw as Record<string, unknown>).prompt : undefined);
+      const first = !st.asked;
+      let reason = "prompt noted";
+      let outcome: V3Outcome = "proceed";
+      let ctx = "new prompt";
+      let sent = false;
+      if (first && i.raw && typeof i.raw === "object") {
+        const pf = preflight(d.store, model, event, str((i.raw as Record<string, unknown>).prompt), name(d));
+        st.asked = true;
+        ctx = pf.context;
+        if (pf.questions.length) {
+          // Only for kinds that earned it; everything else is recorded and not sent.
+          const sendIt = pf.questions.filter((q) => earned(d.store, q.kind, event.repo));
+          reason = `up-front questions: ${pf.questions.map((q) => q.kind).join(", ")}${sendIt.length ? "" : " (shadow)"}`;
+          outcome = "ask";
+          if (sendIt.length) {
+            // Cursor's prompt hook can't add context: the questions go with the next tool result.
+            if (event.agent === "cursor") st.queued.push(pf.instruction(sendIt));
+            else res.extra.push(pf.instruction(sendIt));
+            sent = true;
+          }
+        }
+      }
+      carryQueued();
+      log(d, event, arm, { outcome, reason, kind: "ask_or_proceed", context: ctx, ms: done(), path: "fast", shadow: outcome === "ask" && !sent, worth: outcome === "ask" });
+      return res;
+    }
+
+    case "pre_tool":
+    case "post_tool": {
+      const isPre = event.kind === "pre_tool";
+      if (isPre) st.tools++;
+      const a = actionOf(event);
+      const driftDue = st.tools - st.lastReinject >= DRIFT_EVERY || st.compacted === true;
+      // Cursor can only be told things after a tool runs; the others are told before.
+      if (driftDue && (event.agent === "cursor" ? !isPre : isPre)) {
+        const text = reanchor(d, event.sessionId, event.repo, model);
+        if (text) {
+          res.extra.push(text);
+          const afterCompact = st.compacted === true;
+          st.lastReinject = st.tools;
+          st.lastSteerAt = st.tools;
+          st.compacted = false;
+          log(d, event, arm, { outcome: "steer", reason: afterCompact ? "drift: re-anchored after compaction" : `drift: re-anchored after ${DRIFT_EVERY} tool calls`, kind: "check_in", context: "re-anchor on the task goal", ms: done(), path: "none", worth: false });
+        }
+      }
+      carryQueued();
+
+      if (a.routine) {
+        st.routine++;
+        return res;
+      }
+      if (!isPre) {
+        // PostToolUse: learn from interrupts and failures; never wait for the model.
+        if (event.interrupted) markInterrupted(d.store, event.sessionId, (r) => learn(d.store, r));
+        return res;
+      }
+
+      const rawInput = i.raw && typeof i.raw === "object" && (i.raw as Record<string, unknown>).tool_input && typeof (i.raw as Record<string, unknown>).tool_input === "object" ? ((i.raw as Record<string, unknown>).tool_input as Record<string, unknown>) : undefined;
+      if (rawInput && [rawInput.new_string, rawInput.content, rawInput.new_source].some(hasTodo)) st.todo = true;
+      const redLines = d.store.getSettings()?.redLines ?? [];
+      const never = event.tool ? neverAutoReason(event, permissionType(event), redLines, rawInput) : null;
+      const held = never !== null && never.startsWith("red_line");
+      const s = { kind: a.kind, ...(event.repo ? { repo: event.repo } : {}), context: a.context, ts: event.timestamp };
+      let pred = predict(model, s);
+      let path: "fast" | "model" = "fast";
+      if (pred.abstain && model.blend > 0 && d.scoring) {
+        const p = await within(localP(d.scoring, s), d.modelMs ?? MODEL_DEADLINE_MS);
+        if (p !== undefined) {
+          pred = predict(model, s, p);
+          path = "model";
+          res.usedModel = true;
+        }
+      }
+
+      // The existing engine already stopped this one (a credential hold, or a rule it would reject).
+      if (existing.action === "escalate" || existing.action === "deny") {
+        log(d, event, arm, { outcome: existing.action === "escalate" ? "hold" : "steer", reason: existing.action === "escalate" ? "red line: held for the user" : "blocked: it conflicts with one of their rules", kind: a.kind, context: a.context, pred, path, ms: done(), worth: true });
+        return res;
+      }
+      if (held) {
+        const q = redactSummary(`Red line (${never!.replace("red_line:", "").replace(/_/g, " ")}): ${a.context}. Approve?`, 180);
+        res.override = { action: "escalate", question: q, decisionId: `v3:${event.id}` };
+        res.redLine = true;
+        log(d, event, arm, { outcome: "hold", reason: `red line: ${never!.replace("red_line:", "").replace(/_/g, " ")}`, kind: a.kind, context: a.context, pred, path, ms: done(), worth: true });
+        return res;
+      }
+
+      const evidence = pred.prior.check >= 2;
+      if (pred.pick === "check" && !pred.abstain && evidence) {
+        const text = steerText(d, pred, event.repo);
+        const key = steerKey(d, a.kind, event.repo);
+        if (mayPlainSteer(st, key, pred.confidence, false)) {
+          noteSteer(st, key);
+          if (event.agent === "cursor") st.queued.push(text);
+          else res.extra.push(text);
+          log(d, event, arm, { outcome: "steer", reason: `pushed back on ${Math.round(pred.prior.check)} of ${pred.prior.kindN} ${KIND_LABEL[a.kind]} choices (${pred.prior.level} match)`, kind: a.kind, context: a.context, pred, path, ms: done(), worth: true });
+          return res;
+        }
+        log(d, event, arm, { outcome: "proceed", reason: "would steer; held back by noise control", kind: a.kind, context: a.context, pred, path, ms: done(), worth: true });
+        return res;
+      }
+      if (pred.abstain && ASK_WHEN_UNSURE.has(a.kind)) {
+        const mayAsk = earned(d.store, a.kind, event.repo);
+        if (mayAsk) res.override = { action: "escalate", question: redactSummary(`Personify isn't sure you'd want this (${KIND_LABEL[a.kind]}): ${a.context}. Check with you first?`, 180), decisionId: `v3:${event.id}` };
+        log(d, event, arm, { outcome: "ask", reason: mayAsk ? "unsure what they'd want; asked" : "unsure what they'd want (this kind hasn't earned asking, so it only watched)", kind: a.kind, context: a.context, pred, path, shadow: !mayAsk, ms: done(), worth: true });
+        return res;
+      }
+      log(d, event, arm, { outcome: "proceed", reason: pred.abstain ? "no basis either way; went ahead" : `likely fine (${Math.round((1 - pred.pCheck) * 100)}% they'd let it stand)`, kind: a.kind, context: a.context, pred, path, ms: done(), worth: pred.abstain && !ASK_WHEN_UNSURE.has(a.kind) ? false : pred.abstain });
+      return res;
+    }
+
+    case "pre_compact": {
+      // Cursor re-anchors through the daemon's own compaction path (daemon/server.ts).
+      if (event.agent !== "cursor") st.compacted = true;
+      log(d, event, arm, { outcome: "proceed", reason: "compaction: will re-anchor on the goal", kind: "check_in", context: "context compaction", ms: done(), path: "none", worth: false });
+      return res;
+    }
+
+    case "stop": {
+      const r = await preReview(d, i, st, send, arm);
+      if (r.block && send) res.override = { action: "deny", reason: r.block, allowLoop: true, v3: true };
+      return res;
+    }
+
+    default:
+      return res;
+  }
+}
+
+/** An interrupted tool call is the user pushing back on the newest pending call. */
+function markInterrupted(store: Store, sessionId: string, learned: (r: V3Record) => void): void {
+  const last = store.listV3({ sessionId, source: "live" }).filter((r) => r.choice === undefined && r.event === "pre_tool").pop();
+  if (!last) return;
+  const next: V3Record = { ...last, choice: "check" };
+  store.upsertV3(next);
+  learned(next);
+}
