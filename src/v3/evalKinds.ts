@@ -3,7 +3,7 @@
  * the agent's choice stand, on cases it has never seen?
  *
  * Rule (written before the first run, see V3-EXPERIMENT.md "Per-kind eval"):
- * - Records are sorted by time. The oldest 70% train, the newest 30% test; the model, its calibrators
+ * - Records are sorted by time. The oldest 70% train, the newest 30% test (quiz answers are never test cases); the model, its calibrators
  *   and thresholds are built from the train part only; nothing is tuned on the test part.
  * - Calibrators and thresholds learn from training cases each predicted from the cases before it.
  * - Per kind: n (train/test), Brier and ECE of P(check), top-1, the share of cases it would answer
@@ -89,7 +89,8 @@ export async function evalKinds(all: V3Record[], opts: EvalOptions = {}): Promis
   const recs = all.filter((r) => isTrainable(r) && !r.features.prereview).sort((a, b) => a.ts.localeCompare(b.ts) || a.id.localeCompare(b.id));
   const cut = Math.floor(recs.length * (1 - TEST_SHARE));
   const train = recs.slice(0, cut);
-  const test = recs.slice(cut);
+  // A quiz answer is what they say they would do, not a reaction to anything an agent did: it can teach, never be the test.
+  const test = recs.slice(cut).filter((r) => r.source !== "quiz");
 
   // The local model's weight is fit on the newest 30% of the training cases (their history prior is
   // predicted from the training cases before them), never on test cases.
@@ -138,7 +139,7 @@ export async function evalKinds(all: V3Record[], opts: EvalOptions = {}): Promis
     const lastY = lastTrain ? (lastTrain.choice === OPT_CHECK ? 1 : 0) : undefined;
     const confident = preds.map((p) => !p.abstain);
     const ans = te.map((_, i) => i).filter((i) => confident[i]);
-    const cons = selfConsistency(recs.filter((r) => r.kind === kind));
+    const cons = selfConsistency(recs.filter((r) => r.kind === kind && r.source !== "quiz"));
     const mine = ps.map((p, i) => (p - ys[i]!) ** 2);
     const rnd = ys.map((y) => (0.5 - y) ** 2);
     const maj = ys.map((y) => (rate - y) ** 2);
@@ -183,7 +184,7 @@ const pct = (x: number | null): string => (x === null ? " - " : `${Math.round(x 
 
 export function renderKindTable(e: KindEval): string[] {
   const lines = [
-    `  Per decision kind (oldest 70% train, newest 30% test: ${e.total.train} / ${e.total.test} cases). ${e.note}`,
+    `  Per decision kind (oldest 70% train, newest 30% test, quiz answers not tested: ${e.total.train} / ${e.total.test} cases). ${e.note}`,
     "  Target: the user pushed back on the agent's choice. Brier/ECE are on P(push back); lower is better.",
     "",
     "  kind             train  test  base  Brier  ECE    top1  answers(acc)   ceiling  random  major  last   verdict",

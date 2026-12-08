@@ -76,3 +76,11 @@ otherwise "not useful yet".
   for a verdict.
 - The live pre-review blocks at P(sent back) of 0.5 or more (P(accept) below 0.5), only once `done` has
   earned trust. That live threshold is not the offline estimate's cut.
+
+**2026-12-08, after the table had been seen and the labels audited ([LABELS-AUDIT.md](LABELS-AUDIT.md)).**
+- Section 1's split changed: quiz answers still train but are no longer test cases. The target is a push-back
+  on an agent's choice, and a quiz answer is not one. They were half of the `done` test set.
+- The history labels changed: review notes that ask for changes now count as push-back, including pasted ones,
+  and a "don't ..." later in an instruction no longer does. The patterns were written from the audited turns,
+  so numbers on this history are not an out-of-sample test of them.
+- No threshold or verdict definition changed.

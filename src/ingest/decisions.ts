@@ -319,7 +319,7 @@ export function classify(...texts: Array<string | undefined>): DecisionType {
 
 // ─── Answer + correction matching ─────────────────────────────────────
 
-const CORRECTION_START =
+export const CORRECTION_START =
   /^\s*(?:no|nope|don'?t|do not|stop|wait|hold on|hmm+|actually|instead|revert|undo|wrong|let'?s not|lets not|can you instead|could you instead|rather|just(?=\s+\S))\b/i;
 const CORRECTION_ANY = /\b(instead|don'?t|do not|revert|undo|rather than|let'?s not|lets not)\b/i;
 const CORRECTION_ANY_WINDOW = 300; // contains-anywhere markers only scan the opening of a message
