@@ -15,6 +15,7 @@ import { progressBlock } from "./progressBlock.js";
 import { behaviourStateLines } from "./behaviourLines.js";
 import { otherAgentLines, workStateLine } from "./auto.js";
 import { proofLines } from "./proof.js";
+import { experimentResult, headline, NEEDED } from "../v3/experiment.js";
 import { resolveLocalLlmConfig } from "../engine/localLlm.js";
 import { startsAtLogin } from "./loginItem.js";
 import { autoName, MAX_ECE, NEVER_AUTO, TYPE_LABEL, PROMOTION, promotionStatus, readRecords, type TypeStatus } from "../daemon/autoAnswer.js";
@@ -42,11 +43,13 @@ export async function statusLines(env: CliEnv, daemon: DaemonControl = realDaemo
   connected.push(`    Local model  ${model.model} at ${model.url} (\`personify model\` checks it)`);
 
   if (!existsSync(env.dbPath)) {
+    lines.splice(1, 0, `Not enough sessions yet (0 of ${NEEDED.sessions} in each arm)`);
     lines.push("  Nothing learned yet. Run `personify init`.", "", ...connected);
     return lines;
   }
   const store = openSnapshotStore(env.dbPath);
   try {
+    lines.splice(1, 0, headline(experimentResult(store)));
     const settings = store.getSettings(USER_ID);
     const rules = store.listRules({ activeOnly: true });
     // Records the daemon keeps to score its own guesses are not decisions you made or were asked.

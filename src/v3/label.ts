@@ -18,7 +18,7 @@ export function reactionTo(prompt: unknown): "proceed" | "check" | undefined {
 }
 
 /** Labels the session's still-open live calls from the user's new message. Returns how many. */
-export function labelPending(store: Store, sessionId: string, prompt: unknown, learned: (r: V3Record) => void = () => undefined): number {
+export function labelPending(store: Store, sessionId: string, prompt: unknown, learned: (r: V3Record) => void = () => undefined, now?: string): number {
   const side = reactionTo(prompt);
   if (!side) return 0;
   const open = store
@@ -31,6 +31,8 @@ export function labelPending(store: Store, sessionId: string, prompt: unknown, l
   const turn = open[0]?.ts ?? "";
   for (const r of open) {
     const next: V3Record = { ...r, choice: side, weight: SOURCE_WEIGHT.live / per.get(group(r))!, features: { ...r.features, turn } };
+    // Minutes from hand-off to their next action on that work.
+    if (r.features.prereview && now) next.features.minutes = Math.max(0, Math.round((Date.parse(now) - Date.parse(r.ts)) / 6000) / 10);
     store.upsertV3(next);
     learned(next);
   }

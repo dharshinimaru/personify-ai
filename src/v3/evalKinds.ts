@@ -86,7 +86,7 @@ export interface EvalOptions {
 }
 
 export async function evalKinds(all: V3Record[], opts: EvalOptions = {}): Promise<KindEval> {
-  const recs = all.filter((r) => isTrainable(r)).sort((a, b) => a.ts.localeCompare(b.ts) || a.id.localeCompare(b.id));
+  const recs = all.filter((r) => isTrainable(r) && !r.features.prereview).sort((a, b) => a.ts.localeCompare(b.ts) || a.id.localeCompare(b.id));
   const cut = Math.floor(recs.length * (1 - TEST_SHARE));
   const train = recs.slice(0, cut);
   const test = recs.slice(cut);

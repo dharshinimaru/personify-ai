@@ -168,9 +168,12 @@ export function fromWork(w: WorkRecord): V3Record | undefined {
 export function loadRecords(store: Pick<Store, "listV3" | "listDecisions" | "listWork" | "listLabels">): V3Record[] {
   const out = new Map<string, V3Record>();
   const add = (r: V3Record | undefined): void => void (r && !out.has(r.id) && out.set(r.id, r));
-  for (const r of store.listV3()) add(r);
+  const own = store.listV3();
+  for (const r of own) add(r);
   for (const d of store.listDecisions()) add(fromDecision(d));
-  for (const w of store.listWork()) add(fromWork(w));
+  // Past turns are already in the v3 table once seeded (v3/seed.ts): don't count them twice.
+  const seeded = own.some((r) => r.source === "history");
+  for (const w of store.listWork()) if (!(seeded && w.source === "history")) add(fromWork(w));
   for (const l of store.listLabels()) add(fromLabel(l));
   return [...out.values()].sort((a, b) => a.ts.localeCompare(b.ts) || a.id.localeCompare(b.id));
 }

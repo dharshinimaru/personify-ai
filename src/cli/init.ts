@@ -27,6 +27,7 @@ import { memoEngine } from "./replayCmd.js";
 import { OllamaScoringEngine } from "../daemon/localScoring.js";
 import { modelCheck, nodeCheck, realChecks, type SystemChecks } from "./prereqs.js";
 import { saveWorkHistory } from "./workHistory.js";
+import { seedV3 } from "../v3/seed.js";
 import { leadType, neededSentence } from "./progress.js";
 import { AGENT_LABEL } from "./hooksState.js";
 import { autoName, readRecords, wouldAnswer, type PermissionRecord } from "../daemon/autoAnswer.js";
@@ -118,9 +119,12 @@ export function doneScreen({ connect, needed, name = "ask_or_proceed" }: DoneInf
   return [
     "You're set up. Personify is now watching.",
     "",
+    "  Auto mode stops your agent from doing damage. Personify makes it do the work your way.",
+    "",
     "  What happens now",
     `  · Use ${list} as usual. Answer prompts yourself.`,
-    "  · Personify guesses each prompt silently and keeps score.",
+    "  · At each step it asks its model of you what you'd want: it steers the agent, holds your red lines, and keeps score.",
+    "  · See every call it made: personify log. Tell it where it was wrong: personify review.",
     `  · ${needed}`,
     "  · You'll get a notification when it's ready. Then run:",
     `      personify auto on ${name}`,
@@ -257,6 +261,7 @@ export async function runInit(deps: InitDeps): Promise<InitResult> {
       saveNeverRules(store, perms.never);
       const history = await loadHistory(env, consent.includedRepos).catch(() => []);
       saveWorkHistory(store, history);
+      seedV3(store, history);
       for (const l of await applyTrust(store, proposeTrust(perms, history))) io.print(l);
     }
     io.print();

@@ -22,6 +22,8 @@ import { AGENT_NAMES, AGENTS, permissionModeKey } from "../daemon/agents.js";
 import { WORK_KEY, workStatus } from "../engine/behaviour/work.js";
 import { DECISION_TYPES } from "./init.js";
 import type { CliEnv } from "./env.js";
+import { DECISION_KINDS, KIND_LABEL, type DecisionKind } from "../v3/taxonomy.js";
+import { kindStatus, modeKey, parseKind, READY, v3Mode } from "../v3/trust.js";
 
 const label = (t: string): string => TYPE_LABEL[t] ?? t.replace(/_/g, " ");
 /** The permission type a name refers to ("done_ness" is the done check, so its prompts are "done_prompts"). */
@@ -67,6 +69,10 @@ export function autoStatusLines(env: CliEnv): string[] {
       workStateLine(store),
       "",
       `  Names: ${[...BEHAVIOUR_KEYS, WORK_KEY].join(", ")}. Add --repo <name> to switch one repo.`,
+      "",
+      `  Coding decisions (every agent). Ready means: ${READY.minLabelled} labelled calls, confident ones right ${READY.minPrecision * 100}%, calibration error under ${READY.maxEce}.`,
+      ...kindLines(store),
+      "  Turn one on with `personify auto on kind:<name>`.",
       "  Never decided for you: credential access, your red lines, destructive actions, anything that spends money,",
       "  sends messages or touches external services, and questions that add work.",
       "  If you stop or correct something it did, that type goes back to asking you.",
@@ -131,6 +137,51 @@ export function otherAgentLines(env: CliEnv, store: Store): string[] {
   return lines;
 }
 
+/** A decision kind of the v3 model: `kind:<name>`, or the bare name when no permission type or behaviour has it. */
+function kindNamed(t: string | undefined): DecisionKind | undefined {
+  if (!t) return undefined;
+  if (t.startsWith("kind:")) return parseKind(t.slice(5));
+  return typeNamed(t) || parseBehaviourKey(t) || t === WORK_KEY ? undefined : parseKind(t);
+}
+
+/** `auto on|off <kind>`: lets that kind act (ask up front, hold an unsure step, send work back). Only once earned. */
+function kindSwitch(env: CliEnv, sub: "on" | "off", kind: DecisionKind, repo?: string): { lines: string[]; code: number } {
+  if (!existsSync(env.dbPath)) return { lines: ["Nothing here yet. Run `personify init`."], code: 1 };
+  const store = openStore(env.dbPath);
+  try {
+    const what = `${KIND_LABEL[kind]} decisions${repo ? ` in ${repo}` : ""}`;
+    if (sub === "off") {
+      const on = store.listBehaviourModes().filter((m) => m.name === modeKey(kind) && m.mode === "auto" && (!repo || m.repo === repo));
+      for (const m of on) store.setBehaviourMode(m.name, m.repo, "shadow");
+      if (repo) store.setBehaviourMode(modeKey(kind), repo, "shadow");
+      return { lines: [on.length || repo ? `Off: ${what}. personify will only watch.` : "Nothing was on."], code: 0 };
+    }
+    const s = kindStatus(store, kind);
+    if (!s.ready) return { lines: [`Not ready for ${what} yet: ${s.missing.join(", ")}.`, "`personify review` is the fastest way to give it labelled calls."], code: 1 };
+    store.setBehaviourMode(modeKey(kind), repo ?? "", "auto");
+    return {
+      lines: [
+        `On: ${what} (right ${Math.round((s.precision ?? 0) * 100)}% of ${s.confident} confident calls).`,
+        kind === "done" ? "Before hand-off it may send the agent back with a fix list, at most twice a turn." : "It may ask you up front, or hold an unsure step for you.",
+        `Turn off any time: personify auto off kind:${kind}${repo ? ` --repo ${repo}` : ""}`,
+      ],
+      code: 0,
+    };
+  } finally {
+    store.close();
+  }
+}
+
+/** Every kind with its record, for `personify auto`. */
+export function kindLines(store: Store): string[] {
+  return DECISION_KINDS.map((kind) => {
+    const s = kindStatus(store, kind);
+    const on = v3Mode(store, kind) === "auto";
+    const state = on ? (s.ready ? "" : "  (on, but not earned any more: watching)") : s.ready ? `  READY: \`personify auto on kind:${kind}\`` : `  ${s.missing[0]}`;
+    return `    ${`${KIND_LABEL[kind]} (${kind})`.padEnd(40)} ${on ? "ON " : "off"}${state}`;
+  });
+}
+
 export function autoCommand(args: string[], env: CliEnv): { lines: string[]; code: number } {
   const flag = args.indexOf("--agent");
   if (flag >= 0) {
@@ -152,6 +203,8 @@ export function autoCommand(args: string[], env: CliEnv): { lines: string[]; cod
   const target = sub === "off" && !named && at < 0 ? "--all" : named;
   if (!sub || sub === "status") return { lines: autoStatusLines(env), code: 0 };
   const usage = { lines: [`usage: personify auto [on <type> [--repo <name>]|off [<type>]]`, `  types: ${[...DECISION_TYPES.map(autoName), ...BEHAVIOUR_KEYS].join(", ")}`], code: 1 };
+  const kind = kindNamed(target);
+  if (kind && (sub === "on" || sub === "off") && !(at >= 0 && !repo)) return kindSwitch(env, sub, kind, repo);
   const behaviour = target && parseBehaviourKey(target) ? target : undefined;
   if (target === WORK_KEY && (sub === "on" || sub === "off") && !(at >= 0 && !repo)) return workSwitch(env, sub, repo);
   if ((sub !== "on" && sub !== "off") || (at >= 0 && (!repo || target === "--all"))) return usage;
@@ -181,6 +234,12 @@ export function autoCommand(args: string[], env: CliEnv): { lines: string[]; cod
           store.setBehaviourMode(m.name, m.repo, "shadow");
           const agent = AGENTS.find((a) => m.name.startsWith(`permission@${a}:`));
           also.push(agent ? `${label(m.name.slice(m.name.indexOf(":") + 1))} in ${AGENT_NAMES[agent]}` : "work check");
+        }
+      }
+      if (target === "--all") {
+        for (const m of store.listBehaviourModes().filter((m) => m.mode === "auto" && m.name.startsWith("v3:"))) {
+          store.setBehaviourMode(m.name, m.repo, "shadow");
+          also.push(`${m.name.slice(3)} decisions`);
         }
       }
       const off = [...changed.map(label), ...perRepo.map((m) => `${label(m.name.slice("permission:".length))} in ${m.repo}`), ...also];

@@ -31,41 +31,59 @@ import type { Store } from "../daemon/store.js";
 import { readlinePrompter } from "./io.js";
 import { confirmRule, listRulesLines } from "./rulesCmd.js";
 import { statusLines } from "./status.js";
+import { experimentCommand, latencyCommand, logCommand, reviewCommand } from "./v3Cmds.js";
 import { trustCommand } from "./trustCmd.js";
 import { awayCommand, reportCommand } from "./away.js";
 import { clearInbox } from "./inbox.js";
 import { saveUserName, userName } from "../engine/localLlm.js";
 
-const COMMANDS: Record<string, string> = {
+/** What `personify --help` shows. */
+export const COMMANDS: Record<string, string> = {
   init: "set up in 5 steps; `--yes` takes the recommended choices, `--no-login-item` skips start-at-login",
-  status: "how close it is to helping, what it learned, what's connected",
-  rules: "list rules (id, strength, scope, active); `rules confirm <id>` to confirm one",
-  inbox: "what's waiting for you, what was answered for you; `inbox clear` empties the held list",
-  report: "what happened while you were away: decided as you, needs you, caught (`--hours N`)",
-  away: "`away on|off`: while you're away, deny and queue what needs you so the agent keeps going (default off)",
-  forget: "delete one rule (`forget <id>`), one repo's decisions and rules (`forget --repo <name>`), or `forget --all [--yes]` to wipe everything",
-  auto: "what personify could decide for you; `auto on <type>` / `auto off <type>`",
-  trust: "the dial per category (auto / ask / always me): `trust <category> auto|ask|me [--repo <name>]`",
-  replay: "score your newest past permission prompts with the local model (rules from the older 70% only)",
-  eval: "Personify against an agent with a notes file, on your newest past decisions (local, takes a while)",
-  quiz: "8 to 10 short cases from your own work, about 5 minutes; `quiz --deep` is 100 choice questions, resumable (`--review` shows your last pick)",
-  "import-reviews": "learn from your pull request reviews: `import-reviews --repo <owner/name>` (read-only, asks first)",
-  mcp: "serve `judge` to your agent over stdio, so it can ask what you would do (read-only)",
+  status: "does it help, how close it is, what it learned, what's connected",
+  log: "every call made for you in a session, the ones worth a look on top (`--session last|<id>`)",
+  review: "say where it was right or wrong (y / n / Enter); it learns at once",
   redlines: "view and change red lines (things personify never decides for you), without re-running init",
-  audit: "count the signals in your history (corrections, done claims, questions, ...); read-only",
-  model: "the local model that learns your rules: `model` checks it, `model set <name>` changes it",
-  name: "the name personify uses for you in messages to the agent: `name <your name>`",
+  auto: "what personify may do for you; `auto on <type>` / `auto off <type>`",
   pause: "`pause --repo <path>`: personify answers allow and logs nothing for that repo (or add a .personify-off file)",
+  forget: "delete one rule (`forget <id>`), one repo's decisions and rules (`forget --repo <name>`), or `forget --all [--yes]` to wipe everything",
   disconnect: "remove personify hooks and stop the daemon (keeps your data)",
 };
 
-function usage(): void {
-  console.log("usage: personify <command>\n");
-  for (const [name, desc] of Object.entries(COMMANDS)) console.log(`  ${name.padEnd(11)} ${desc}`);
+/** `personify dev <cmd>`. They also still work without `dev`, so existing setups keep working. */
+export const DEV_COMMANDS: Record<string, string> = {
+  eval: "per-kind accuracy and the pre-review estimate, on your own history (local; `--kinds` skips the older comparison, `--model` adds the local model)",
+  experiment: "`experiment start [--by session|repo] | status | stop`: Personify on vs only watching",
+  latency: "how long the consult takes at each hook",
+  quiz: "8 to 10 short cases from your own work, about 5 minutes; `quiz --deep` is 100 choice questions, resumable (`--review` shows your last pick)",
+  replay: "score your newest past permission prompts with the local model (rules from the older 70% only)",
+  "import-reviews": "learn from your pull request reviews: `import-reviews --repo <owner/name>` (read-only, asks first)",
+  mcp: "serve `judge` to your agent over stdio, so it can ask what you would do (read-only)",
+  model: "the local model that learns your rules: `model` checks it, `model set <name>` changes it",
+  rules: "list rules (id, strength, scope, active); `rules confirm <id>` to confirm one",
+  trust: "the dial per category (auto / ask / always me): `trust <category> auto|ask|me [--repo <name>]`",
+  inbox: "what's waiting for you, what was answered for you; `inbox clear` empties the held list",
+  report: "what happened while you were away: decided as you, needs you, caught (`--hours N`)",
+  away: "`away on|off`: while you're away, deny and queue what needs you so the agent keeps going (default off)",
+  audit: "count the signals in your history (corrections, done claims, questions, ...); read-only",
+  name: "the name personify uses for you in messages to the agent: `name <your name>`",
+};
+
+function usage(commands: Record<string, string> = COMMANDS, head = "usage: personify <command>"): void {
+  console.log(`${head}\n`);
+  for (const [name, desc] of Object.entries(commands)) console.log(`  ${name.padEnd(15)} ${desc}`);
 }
 
 export async function main(argv: string[]): Promise<number> {
-  const [command = "help", ...rest] = argv;
+  let [command = "help", ...rest] = argv;
+  if (command === "dev") {
+    const [sub, ...after] = rest;
+    if (!sub || !(sub in DEV_COMMANDS)) {
+      usage(DEV_COMMANDS, "usage: personify dev <command>");
+      return !sub || sub === "help" || sub === "--help" ? 0 : 1;
+    }
+    [command, rest] = [sub, after];
+  }
   const env = makeEnv(homedir());
   const print = (lines: string[]): void => void console.log(lines.join("\n"));
 
@@ -142,6 +160,29 @@ export async function main(argv: string[]): Promise<number> {
     }
     case "mcp":
       return mcpCommand(rest, env);
+    case "log": {
+      const r = logCommand(rest, env);
+      print(r.lines);
+      return r.code;
+    }
+    case "review": {
+      const io = readlinePrompter();
+      try {
+        return await reviewCommand(rest, env, io);
+      } finally {
+        io.close();
+      }
+    }
+    case "experiment": {
+      const r = experimentCommand(rest, env);
+      print(r.lines);
+      return r.code;
+    }
+    case "latency": {
+      const r = latencyCommand(env);
+      print(r.lines);
+      return r.code;
+    }
     case "name": {
       const name = rest.join(" ").trim();
       if (name) saveUserName(name, { dir: env.personifyDir });

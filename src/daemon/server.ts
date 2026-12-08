@@ -28,6 +28,8 @@ import { askedFor } from "./agentRules.js";
 import { gatesFor, trustLevel } from "./trust.js";
 import { noteAnswered, notifyFirstAnswer } from "./firstAnswer.js";
 import { repoFromCwd } from "../engine/repoScope.js";
+import { armFor } from "../v3/experiment.js";
+import { endSession } from "../v3/log.js";
 import { buildReinjectContext } from "./contextKeeper.js";
 import { loadDogfood, type Dogfood } from "./dogfood.js";
 import {
@@ -137,6 +139,8 @@ async function handleCursor(req: EventRequest, store: Store | undefined, deps: H
     // flag failure must not affect the response
   }
 
+  sessionEnded(event, store, deps);
+
   // Only postToolUse can carry additional_context; after* hooks cannot, so don't burn the flag.
   let consumed = false;
   try {
@@ -184,6 +188,7 @@ async function handleCodex(req: EventRequest, store: Store | undefined, deps: Ha
   } catch {
     // storage failure must not affect the response
   }
+  sessionEnded(event, store, deps);
   const started = Date.now();
   const action = await decide(event, req, deps, store);
   const answer = await otherAgentPermission(event, req, action, store, deps, started);
@@ -201,6 +206,8 @@ export function autoCandidate(event: AgentEvent, payload: unknown, store: Store 
     if (event.tool.name === "AskUserQuestion") return null; // "allow" would not answer it
     const type = permissionType(event);
     const repo = repoFromCwd(event.cwd, event.repo).repo;
+    // The experiment's off arm answers nothing for you.
+    if (armFor(store, event.sessionId, repo) === "off") return null;
     if (!isOn(store, event.agent, type, repo)) return null;
     if (trustLevel(store, type, repo) === "always_me") return null;
     const p = payload as Record<string, unknown> | null;
@@ -251,6 +258,11 @@ async function otherAgentPermission(raw: AgentEvent, req: EventRequest, action: 
     deps.log?.(`permission path failed agent=${raw.agent}`);
   }
   return null;
+}
+
+/** The session's log, written to the data folder, with one notification. */
+function sessionEnded(event: AgentEvent, store: Store | undefined, deps: HandleDeps): void {
+  if (store && event.kind === "session_end") endSession(store, deps.optOutDir ?? personifyHome(), event.sessionId, deps.notifier ?? defaultNotifier);
 }
 
 const NOTIFIED = "away_notified_for";
@@ -321,6 +333,7 @@ export async function handleEvent(
     } catch {
       // storage failure must not affect the response
     }
+    sessionEnded(event, store, deps);
     const ended = userSpoke(store, event);
     const back = ended && event.kind === "prompt_submit" ? summaryFor(store!, deps, ended) : undefined;
     const autoType = autoCandidate(event, req.payload, store, deps);

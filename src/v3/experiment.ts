@@ -132,9 +132,10 @@ export function experimentResult(store: Pick<Store, "getKv" | "listWork" | "list
       sessions: sessions.size,
       turns: w.length,
       accepted: w.filter((x) => x.label === "accept").length,
-      medianMinutes: null,
+      medianMinutes: median(c.flatMap((r) => (typeof r.features.minutes === "number" ? [r.features.minutes] : []))),
       asks: c.filter((r) => r.outcome === "ask" && !r.shadow).length,
-      drift: c.filter((r) => /drift/.test(r.reason ?? "")).length,
+      // Re-anchors and steers that reached the agent.
+      drift: c.filter((r) => r.outcome === "steer" && !r.shadow).length,
       loops: c.filter((r) => r.outcome === "pre_review" && !r.shadow).length,
     };
   };
@@ -185,12 +186,35 @@ export function bootstrapDiff(onS: number[][], offS: number[][], reps = 4000, se
 }
 
 /** The one line `personify status` leads with. */
-export function headline(r: ExperimentResult): string | undefined {
-  if (!r.state) return undefined;
+export function headline(r: ExperimentResult): string {
   const pct = (x: number | null): string => (x === null ? "n/a" : `${Math.round(x * 100)}%`);
   if (r.verdict === "not_enough") {
     const k = Math.min(r.have.on, r.have.off);
     return `Not enough sessions yet (${k} of ${NEEDED.sessions} in each arm)`;
   }
   return `Accepted without changes: ${pct(r.acceptedOn)} with Personify vs ${pct(r.acceptedOff)} without (${r.have.on + r.have.off} sessions)`;
+}
+
+export function experimentLines(r: ExperimentResult): string[] {
+  if (!r.state) return ["No experiment yet. Start one: personify dev experiment start [--by session|repo]"];
+  const pct = (x: number | null): string => (x === null ? "n/a" : `${Math.round(x * 100)}%`);
+  const row = (name: string, s: ArmStats, rate: number | null): string =>
+    `  ${name.padEnd(4)} ${String(s.sessions).padStart(8)} ${String(s.turns).padStart(6)} ${pct(rate).padStart(9)} ${(s.medianMinutes === null ? "n/a" : s.medianMinutes.toFixed(1)).padStart(11)} ${String(s.asks).padStart(5)} ${String(s.drift).padStart(6)} ${String(s.loops).padStart(6)}`;
+  const lines = [
+    `Experiment ${r.state.running ? "running" : "stopped"} since ${r.state.startedAt.slice(0, 10)}, alternating by ${r.state.unit}.`,
+    "",
+    "  arm  sessions  turns  accepted  median min  asks  drift  loops",
+    row("on", r.on, r.acceptedOn),
+    row("off", r.off, r.acceptedOff),
+    "",
+  ];
+  if (r.diff) lines.push(`  Difference accepted without changes, on minus off: ${Math.round(r.diff.delta * 100)} points (95% interval ${Math.round(r.diff.low * 100)} to ${Math.round(r.diff.high * 100)}).`);
+  const verdict = {
+    helps: "Personify helps (pre-registered rule met).",
+    hurts: "Personify hurts: stop the experiment and look at `personify log`.",
+    no_detectable_effect: "No detectable effect.",
+    not_enough: `Not enough yet: needs ${NEEDED.sessions} sessions and ${NEEDED.turns} labelled turns in each arm.`,
+  }[r.verdict];
+  lines.push(`  ${verdict} Rule: V3-EXPERIMENT.md section 2.`);
+  return lines;
 }

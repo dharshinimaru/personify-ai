@@ -40,7 +40,8 @@ describe("status", () => {
     store.close();
     const lines = await statusLines(t.env, up);
     const out = lines.join("\n");
-    expect(lines[2]).toMatch(/^  Permission prompts {3}WATCHING {3}░{10}  0 of 50 answered prompts$/);
+    expect(lines[1]).toBe("Not enough sessions yet (0 of 20 in each arm)");
+    expect(lines[3]).toMatch(/^  Permission prompts {3}WATCHING {3}░{10}  0 of 50 answered prompts$/);
     for (const title of ["Done check", "Questions", "Catching work"]) expect(out).toMatch(new RegExp(`${title} +WATCHING +░{10}`));
     expect(out.indexOf("Catching work")).toBeLessThan(out.indexOf("\nDetails"));
     expect(out).toContain("running on 127.0.0.1");

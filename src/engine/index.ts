@@ -40,6 +40,7 @@ import { rewriteNote } from "../ingest/rewrites.js";
 import { answerReason, neverAnswerReason, pastAnswers, questionCategory, questionFromText, questionsFromTool, scoreQuestion, type AgentQuestion } from "./behaviour/question.js";
 import { recordTurnFeedback, stampAgentFiles } from "./turnFeedback.js";
 import { consult } from "../v3/consult.js";
+import { armFor } from "../v3/experiment.js";
 import { labelWork, markSentBack, openWork, type WorkStop } from "./behaviour/workLive.js";
 
 export interface EngineDeps {
@@ -331,12 +332,14 @@ async function onChange(d: EngineDeps, event: AgentEvent, raw: unknown, info: Re
   return { action: "deny", reason };
 }
 
-async function handleCore(rawEvent: AgentEvent, raw: unknown): Promise<HookAction> {
+async function handleCore(rawEvent: AgentEvent, raw: unknown, off = false): Promise<HookAction> {
   try {
     // Repo = git root of the event's cwd (a subdirectory of a repo is that repo).
     const info = repoFromCwd(rawEvent.cwd, rawEvent.repo);
     const event: AgentEvent = info.repo ? { ...rawEvent, repo: info.repo } : rawEvent;
-    const d = getDeps();
+    let d = getDeps();
+    // The experiment's off arm: with nothing switched on, every behaviour only watches.
+    if (d && off) d = { ...d, store: { ...d.store, listBehaviourModes: () => [] } };
     // Idempotent (same event id): keeps the activity log complete even if the caller didn't store it.
     if (d && (event.kind === "pre_tool" || event.kind === "file_edit" || event.kind === "prompt_submit")) {
       try {
@@ -431,7 +434,14 @@ async function handleCore(rawEvent: AgentEvent, raw: unknown): Promise<HookActio
  * a pre-review, or an ask. It never weakens what the engine decided. Fails open.
  */
 export async function handle(rawEvent: AgentEvent, raw: unknown): Promise<HookAction> {
-  const existing = await handleCore(rawEvent, raw);
+  let off = false;
+  try {
+    const d = getDeps();
+    if (d) off = armFor(d.store, rawEvent.sessionId, repoFromCwd(rawEvent.cwd, rawEvent.repo).repo) === "off";
+  } catch {
+    /* on */
+  }
+  const existing = await handleCore(rawEvent, raw, off);
   try {
     const d = getDeps();
     if (!d) return existing;

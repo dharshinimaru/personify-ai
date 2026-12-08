@@ -21,7 +21,8 @@ import { memoEngine } from "./replayCmd.js";
 import { USER_ID } from "./init.js";
 import type { CliEnv } from "./env.js";
 import { evalKinds, renderKindTable, type KindEval } from "../v3/evalKinds.js";
-import { historyRecords, saveHistory } from "../v3/history.js";
+import { historyRecords } from "../v3/history.js";
+import { estimateLines, seedV3 } from "../v3/seed.js";
 import { loadRecords } from "../v3/record.js";
 import { localP } from "../v3/local.js";
 import { selectActiveRules } from "../engine/doneCheck.js";
@@ -55,7 +56,6 @@ export async function evalCommand(args: string[], env: CliEnv, deps: EvalDeps = 
   let history: SessionHistory[];
   let summary: EvalSummary | undefined;
   let kinds: KindEval | undefined;
-  let kindRecords: ReturnType<typeof historyRecords> = [];
   const kindsOnly = args.includes("--kinds");
   try {
     const included = store.getSettings(USER_ID)?.includedRepos ?? [];
@@ -90,7 +90,6 @@ export async function evalCommand(args: string[], env: CliEnv, deps: EvalDeps = 
     kinds = await evalKinds(recs, {
       ...(args.includes("--model") ? { local: (r) => localP(scoring, { kind: r.kind, ...(r.repo ? { repo: r.repo } : {}), context: r.context }, rules), modelCap: 60, onProgress: (i, n) => { if (i % 50 === 0) log(`model ${i}/${n}`); } } : {}),
     });
-    kindRecords = historyRecords(history);
   } finally {
     store.close();
   }
@@ -110,7 +109,9 @@ export async function evalCommand(args: string[], env: CliEnv, deps: EvalDeps = 
           real.setKv(CHOICE_RECORD_KEY, JSON.stringify(aggregateChoices(choicePoints(history))));
         }
         if (kinds) real.setKv(KIND_EVAL_KEY, JSON.stringify(kinds));
-        saveHistory(real, kindRecords);
+        if (kinds) real.setKv("v3_blend", String(kinds.blend));
+        const seeded = seedV3(real, history);
+        lines.push("", ...estimateLines(seeded.estimate));
       } finally {
         real.close();
       }

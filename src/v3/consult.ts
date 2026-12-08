@@ -29,6 +29,7 @@ import { localP } from "./local.js";
 import { addRecord, buildModel, predict, type Prediction, type V3Model } from "./model.js";
 import { labelPending } from "./label.js";
 import { judgeInstruction } from "./instruction.js";
+import { REVIEW_STAMP } from "./review.js";
 import { hasTodo, preReview } from "./prereview.js";
 import { explicitAllowances } from "./explicit.js";
 import { preflight } from "./preflight.js";
@@ -63,15 +64,17 @@ const str = (v: unknown): string => (typeof v === "string" ? v : "");
 
 // ─── the model, cached per store ────────────────────────────────────
 
-const models = new WeakMap<Store, { model: V3Model; at: number; added: number }>();
+const models = new WeakMap<Store, { model: V3Model; stamp: string; added: number }>();
 const REFIT_AFTER = 200;
 
 export function modelFor(store: Store): V3Model {
   const hit = models.get(store);
-  if (hit && hit.added < REFIT_AFTER) return hit.model;
+  // A review (another process) bumps the stamp: rebuild, so the correction counts at once.
+  const stamp = store.getKv(REVIEW_STAMP) ?? "";
+  if (hit && hit.added < REFIT_AFTER && hit.stamp === stamp) return hit.model;
   const blend = Number(store.getKv("v3_blend") ?? 0);
   const model = buildModel(loadRecords(store), { blend: Number.isFinite(blend) ? blend : 0 });
-  models.set(store, { model, at: Date.now(), added: 0 });
+  models.set(store, { model, stamp, added: 0 });
   return model;
 }
 
@@ -325,7 +328,7 @@ async function onEvent(d: ConsultDeps, i: ConsultInput, st: SessionState, model:
 
     case "prompt_submit": {
       // The user's message is the label for what the agent did before it.
-      labelPending(d.store, event.sessionId, i.raw && typeof i.raw === "object" ? (i.raw as Record<string, unknown>).prompt : undefined, (r) => learn(d.store, r));
+      labelPending(d.store, event.sessionId, i.raw && typeof i.raw === "object" ? (i.raw as Record<string, unknown>).prompt : undefined, (r) => learn(d.store, r), event.timestamp);
       st.loops = 0;
       st.todo = false;
       st.allowed = explicitAllowances(i.raw && typeof i.raw === "object" ? (i.raw as Record<string, unknown>).prompt : undefined);
