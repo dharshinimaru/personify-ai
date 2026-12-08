@@ -12,6 +12,7 @@ import Database from "better-sqlite3";
 import { openStore } from "../daemon/store.js";
 import { tildify } from "../ingest/privacy/paths.js";
 import type { CliEnv } from "./env.js";
+import { summaryFile } from "../v3/log.js";
 import type { Prompter } from "./io.js";
 import { matchRules } from "./rulesCmd.js";
 import type { LoginItemDeps } from "./loginItem.js";
@@ -128,7 +129,11 @@ export async function forgetRepo(env: CliEnv, io: Prompter, repo: string, opts: 
         return false;
       }
     });
-    if (decisionCount === 0 && ruleRows.length === 0) {
+    // The v3 call log and the session summaries written from it.
+    const hasV3 = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'v3_decisions'").get() !== undefined;
+    const callCount = hasV3 ? (db.prepare("SELECT COUNT(*) AS n FROM v3_decisions WHERE repo = ?").get(repo) as { n: number }).n : 0;
+    const sessions = hasV3 ? (db.prepare("SELECT DISTINCT session_id AS id FROM v3_decisions WHERE repo = ? AND session_id IS NOT NULL").all(repo) as { id: string }[]).map((x) => x.id) : [];
+    if (decisionCount === 0 && ruleRows.length === 0 && callCount === 0) {
       const known = db.prepare("SELECT repo, COUNT(*) AS n FROM decisions WHERE repo IS NOT NULL GROUP BY repo ORDER BY n DESC").all() as { repo: string; n: number }[];
       const lines = [`  No decisions or rules found for repo "${repo}".`];
       if (known.length > 0) {
@@ -141,6 +146,7 @@ export async function forgetRepo(env: CliEnv, io: Prompter, repo: string, opts: 
     io.print(`This will permanently delete from repo "${repo}":`);
     io.print(`  - ${decisionCount} decision record${decisionCount === 1 ? "" : "s"}`);
     io.print(`  - ${ruleRows.length} rule${ruleRows.length === 1 ? "" : "s"} scoped to this repo`);
+    if (callCount) io.print(`  - ${callCount} logged call${callCount === 1 ? "" : "s"} and the session summaries for them`);
     io.print("  Global rules, other repos and your settings are not touched.");
     if (!opts.yes && !(await io.confirm(`Delete these from "${repo}"?`))) {
       return none(["  Cancelled. Nothing was changed."]);
@@ -152,6 +158,7 @@ export async function forgetRepo(env: CliEnv, io: Prompter, repo: string, opts: 
         if (tables.has(t)) db.prepare(`DELETE FROM ${t} WHERE repo = ?`).run(repo);
       }
       db.prepare("DELETE FROM decisions WHERE repo = ?").run(repo);
+      if (hasV3) db.prepare("DELETE FROM v3_decisions WHERE repo = ?").run(repo);
       if (tables.has("kv")) {
         const row = db.prepare("SELECT value FROM kv WHERE key = 'agent_never'").get() as { value: string } | undefined;
         if (row) {
@@ -162,6 +169,7 @@ export async function forgetRepo(env: CliEnv, io: Prompter, repo: string, opts: 
       const del = db.prepare("DELETE FROM rules WHERE id = ?");
       for (const r of ruleRows) del.run(r.id);
     })();
+    for (const id of sessions) rmSync(summaryFile(env.personifyDir, id), { force: true });
     return {
       lines: [`  Deleted ${decisionCount} decision${decisionCount === 1 ? "" : "s"} and ${ruleRows.length} rule${ruleRows.length === 1 ? "" : "s"} from "${repo}".`],
       deleted: true,

@@ -61,6 +61,8 @@ export function logLines(store: Pick<Store, "listV3" | "getKv">, sessionId: stri
 export const summaryDir = (dir: string): string => join(dir, "sessions");
 const safe = (id: string): string => id.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 80);
 
+export const summaryFile = (dir: string, sessionId: string): string => join(summaryDir(dir), `${safe(sessionId)}.txt`);
+
 /** At session end: the file, and one notification with the headline. Once per session. Never throws. */
 export function endSession(store: Store, dir: string, sessionId: string, notifier: Notifier): string | undefined {
   try {
@@ -68,7 +70,7 @@ export function endSession(store: Store, dir: string, sessionId: string, notifie
     // A session where nothing was ever decided (opened and closed) says nothing.
     if (!calls.some((c) => c.event === "pre_tool" || c.event === "stop")) return undefined;
     mkdirSync(summaryDir(dir), { recursive: true, mode: 0o700 });
-    const file = join(summaryDir(dir), `${safe(sessionId)}.txt`);
+    const file = summaryFile(dir, sessionId);
     writeFileSync(file, `${logLines(store, sessionId).join("\n")}\n`, { mode: 0o600 });
     const sent = `v3:notified:${sessionId}`;
     if (!store.getKv(sent) && store.getSettings()?.escalation.desktop !== false) {
