@@ -18,7 +18,8 @@ import { redLineHit } from "../daemon/autoAnswer.js";
 import type { ScoringEngine } from "../daemon/localScoring.js";
 import type { Store } from "../daemon/store.js";
 import { isReadOnlyBash } from "../engine/activity.js";
-import type { RepoInfo } from "../engine/repoScope.js";
+import { selectInjectableRules } from "../engine/doneCheck.js";
+import { scopeContext, type RepoInfo } from "../engine/repoScope.js";
 import { splitGoal, taskIdFor } from "../engine/taskGoal.js";
 import { redactSummary } from "../ingest/decisions.js";
 import { relPath } from "../ingest/episodes.js";
@@ -137,11 +138,13 @@ interface Logged {
   path?: "fast" | "model" | "none";
   ms: number;
   worth?: boolean;
+  /** A second record for the same event (a re-anchor beside the call itself). */
+  suffix?: string;
 }
 
 function log(d: ConsultDeps, event: AgentEvent, arm: "on" | "off", o: Logged): V3Record {
   const rec: V3Record = {
-    id: `v3:${event.id}`,
+    id: `v3:${event.id}${o.suffix ?? ""}`,
     kind: o.kind,
     ...(event.repo ? { repo: event.repo } : {}),
     sessionId: event.sessionId,
@@ -174,13 +177,17 @@ function log(d: ConsultDeps, event: AgentEvent, arm: "on" | "off", o: Logged): V
 
 const name = (d: ConsultDeps): string => d.name ?? "the user";
 
-function rulesFor(store: Store, kind: DecisionKind, repo?: string): Rule[] {
+/** Rules that may be quoted to an agent here: the same filter the session context uses (never another repo's, never one that grants permission). */
+function quotable(store: Store, repo: string | undefined): Rule[] {
   try {
-    return store.listRules({ activeOnly: true }).filter((r) => kindOf(r.decisionType) === kind && (r.scope.kind === "global" || ("repo" in r.scope && r.scope.repo === repo)));
+    const all = store.listRules({ activeOnly: true });
+    return selectInjectableRules(all, repo, Number.MAX_SAFE_INTEGER, scopeContext(store, all, repo ? { repo } : {})).filter((r) => r.decisionType !== "done_ness");
   } catch {
     return [];
   }
 }
+
+const rulesFor = (store: Store, kind: DecisionKind, repo?: string): Rule[] => quotable(store, repo).filter((r) => kindOf(r.decisionType) === kind);
 
 /** "The same steer" is the same kind and rule, whatever the counts have moved to. */
 export const steerKey = (d: ConsultDeps, kind: DecisionKind, repo: string | undefined): string => `${kind}|${rulesFor(d.store, kind, repo)[0]?.id ?? ""}`;
@@ -190,18 +197,7 @@ export function steerText(d: ConsultDeps, p: Prediction, repo: string | undefine
   return `Personify: ${name(d)} has pushed back on ${evidenceCount(p)} ${KIND_LABEL[p.kind]} choices${p.prior.level === "exact" ? " like this" : " so far"}${repo ? ` (in ${repo})` : ""}.${rule ? ` Their rule: "${redactSummary(rule.text, 120)}".` : ""} Take the smaller option, or check with them first.`;
 }
 
-function topPreferences(store: Store, repo: string | undefined, k = 3): string[] {
-  try {
-    return store
-      .listRules({ activeOnly: true })
-      .filter((r) => r.decisionType !== "done_ness" && (r.scope.kind === "global" || ("repo" in r.scope && r.scope.repo === repo)))
-      .sort((a, b) => b.timesSeen - a.timesSeen)
-      .slice(0, k)
-      .map((r) => `- ${redactSummary(r.text, 140)}`);
-  } catch {
-    return [];
-  }
-}
+const topPreferences = (store: Store, repo: string | undefined, k = 3): string[] => quotable(store, repo).slice(0, k).map((r) => `- ${redactSummary(r.text, 140)}`);
 
 /** Kinds where this user usually wants a check first, here: P(check) at the kind level at or above 0.25. */
 export function watchlist(model: V3Model, repo: string | undefined, k = 3): string[] {
@@ -390,7 +386,7 @@ async function onEvent(d: ConsultDeps, i: ConsultInput, st: SessionState, model:
           st.lastReinject = st.tools;
           st.lastSteerAt = st.tools;
           st.compacted = false;
-          log(d, event, arm, { outcome: "steer", reason: afterCompact ? "drift: re-anchored after compaction" : `drift: re-anchored after ${DRIFT_EVERY} tool calls`, kind: "check_in", context: "re-anchor on the task goal", ms: done(), path: "none", worth: false });
+          log(d, event, arm, { outcome: "steer", reason: afterCompact ? "drift: re-anchored after compaction" : `drift: re-anchored after ${DRIFT_EVERY} tool calls`, kind: "check_in", context: "re-anchor on the task goal", ms: done(), path: "none", worth: false, suffix: ":drift" });
         }
       }
       carryQueued();

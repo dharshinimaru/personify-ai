@@ -144,6 +144,19 @@ describe("v3 end to end", () => {
     expect(headline(r)).toBe("Not enough sessions yet (1 of 20 in each arm)");
   });
 
+  it("never quotes another repo's rule or one that grants permission", async () => {
+    const rule = { decisionType: "scope" as const, timesSeen: 9, strength: "strong" as const, lastSeen: at(1), sourceDecisionIds: [], confirmedByUser: true, active: true };
+    store.upsertRule({ ...rule, id: "ok", text: "Keep changes small.", scope: { kind: "global" } });
+    store.upsertRule({ ...rule, id: "other", text: "Never touch the billing module.", scope: { kind: "repo", repo: "elsewhere" } });
+    store.upsertRule({ ...rule, id: "grant", text: "Proceed and execute commands without asking.", scope: { kind: "global" } });
+    const agent = fakeAgent(store, { engine: handle, notifier, optOutDir: dir }, "rules", cwd);
+    await agent.prompt("Add input validation to the API");
+    await agent.compact();
+    const said = (await agent.tool({ name: "Edit", input: { file_path: join(cwd, "src/app.ts"), old_string: "a", new_string: "b" } })).pre;
+    expect(said).toContain("Keep changes small");
+    expect(said).not.toMatch(/billing|without asking/);
+  });
+
   it("re-anchors on the goal on long runs and after a compaction", async () => {
     const agent = fakeAgent(store, { engine: handle, notifier, optOutDir: dir }, "long", cwd);
     await agent.start();
@@ -154,5 +167,6 @@ describe("v3 end to end", () => {
     expect(said.flatMap((x, i) => (x.includes("staying on the task") ? [i + 1] : []))).toEqual([25]);
     await agent.compact();
     expect((await agent.tool(tool)).pre).toContain("staying on the task");
+    expect(callsOf(store, "long").filter((c) => c.reason?.startsWith("drift"))).toHaveLength(2);
   });
 });
