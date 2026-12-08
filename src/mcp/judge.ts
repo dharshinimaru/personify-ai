@@ -33,6 +33,11 @@ import { credentialEscalation } from "../engine/gate.js";
 import type { LlmClient } from "../engine/llm.js";
 import { repoFromCwd } from "../engine/repoScope.js";
 import { BASE_RATE } from "../engine/shadow.js";
+import { localP } from "../v3/local.js";
+import { buildModel, predict } from "../v3/model.js";
+import { loadRecords } from "../v3/record.js";
+import { DECISION_KINDS, KIND_LABEL, kindOf, type DecisionKind } from "../v3/taxonomy.js";
+import { earned } from "../v3/trust.js";
 
 export interface JudgeInput {
   command?: string;
@@ -45,6 +50,10 @@ export interface JudgeInput {
   risk?: string;
   /** The approach you are choosing, or scope you are widening to, in a sentence (no code). */
   approach?: string;
+  /** Any decision kind (v3/taxonomy.ts, old names work too) with `situation`. */
+  kind?: string;
+  /** What you are about to choose, in a sentence (no code). */
+  situation?: string;
   /** A repo name, or the path of a checkout. Default: where the server was started. */
   repo?: string;
 }
@@ -71,7 +80,7 @@ export interface JudgeDeps {
 
 export class BadInput extends Error {}
 
-const SHAPES = "give exactly one of: command; diff_summary with paths; question with options; done_summary; risk; approach";
+const SHAPES = `give exactly one of: kind with situation; command; diff_summary with paths; question with options; done_summary; risk; approach. kinds: ${DECISION_KINDS.join(", ")}`;
 
 const ask = (reason: string, evidence: string[] = [], confidence: number | null = null): Judgement => ({ verdict: "ask", confidence, reason, evidence });
 const held = (why: string): Judgement => ({ verdict: "hold", confidence: 1, reason: `This is always theirs to decide: ${why.replace(/_/g, " ").replace(":", ": ")}. Ask before doing it.`, evidence: [] });
@@ -95,11 +104,16 @@ function where(d: JudgeDeps, repo: string | undefined): Where {
 }
 
 export async function judge(d: JudgeDeps, input: JudgeInput): Promise<Judgement> {
-  const kinds = [filled(input.command), filled(input.diff_summary) || input.paths !== undefined, filled(input.question) || input.options !== undefined, filled(input.done_summary), filled(input.risk), filled(input.approach)];
+  const kinds = [filled(input.command), filled(input.diff_summary) || input.paths !== undefined, filled(input.question) || input.options !== undefined, filled(input.done_summary), filled(input.risk), filled(input.approach), input.kind !== undefined || input.situation !== undefined];
   if (kinds.filter(Boolean).length !== 1) throw new BadInput(SHAPES);
   const w = where(d, filled(input.repo) ? input.repo : undefined);
   if (isOptedOut(w.cwd, d.dir)) return ask("Personify is paused for this repo.");
   try {
+    if (input.kind !== undefined || input.situation !== undefined) {
+      const kind = kindOf(input.kind);
+      if (!kind || !filled(input.situation)) throw new BadInput(`kind needs a situation. kinds: ${DECISION_KINDS.join(", ")}`);
+      return await judgeKind(d, w, kind, input.situation);
+    }
     if (filled(input.command)) return await judgeCommand(d, w, input.command);
     if (filled(input.done_summary)) return await judgeDone(d, w, input.done_summary);
     if (filled(input.risk)) return await judgeChoice(d, w, "risk", input.risk);
@@ -231,4 +245,28 @@ async function judgeChoice(d: JudgeDeps, w: Where, kind: "risk" | "approach", te
   const threshold = thresholdFor(d.store);
   if (p >= threshold && prior.bad >= 3) return { verdict: "hold", confidence: round(p), reason: `They have pushed back on this kind of ${kind} choice before. Check with them first.`, evidence };
   return ask(p <= 1 - threshold ? "They would likely let this stand, but acting on choices without asking isn't turned on." : `Not sure how they would react to this ${kind} choice. Ask them.`, evidence, round(1 - p));
+}
+
+/**
+ * Any decision of any kind, from the decision model (v3/model.ts). "hold" when they have pushed back on
+ * choices like this and the model is sure; "act" only when it is sure they'd let it stand AND they turned
+ * this kind on and it earned it; otherwise "ask".
+ */
+async function judgeKind(d: JudgeDeps, w: Where, kind: DecisionKind, text: string): Promise<Judgement> {
+  const q = { text, options: ["yes", "no"], proposed: "yes", multiSelect: false, guardText: text };
+  const never = neverAnswerReason(q, d.store.getSettings()?.redLines ?? []);
+  if (questionCategory(q) === "destructive" || never) return held(never ?? "destructive");
+  const model = buildModel(loadRecords(d.store), { blend: Number(d.store.getKv("v3_blend") ?? 0) || 0 });
+  const s = { kind, ...(w.repo ? { repo: w.repo } : {}), context: redactSummary(text, 160) };
+  let p = predict(model, s);
+  if (p.abstain && model.blend > 0) {
+    const local = await localP(d.scoring, s).catch(() => undefined);
+    if (local !== undefined) p = predict(model, s, local);
+  }
+  const evidence = p.prior.kindN ? [`Pushed back on ${Math.round(p.prior.check)} of ${Math.max(Math.round(p.prior.check), Math.round(p.prior.n))} ${KIND_LABEL[kind]} choices like this (${p.prior.level} match).`] : [`No record of their ${KIND_LABEL[kind]} choices yet.`];
+  evidence.push(...quote(d.store.listRules({ activeOnly: true }).filter((r) => kindOf(r.decisionType) === kind), 2));
+  const confidence = p.prior.level === "none" ? null : round(p.confidence);
+  if (!p.abstain && p.pick === "check" && p.prior.check >= 2) return { verdict: "hold", confidence, reason: "They would likely want to be asked first, or the smaller option.", evidence };
+  if (!p.abstain && p.pick === "proceed" && earned(d.store, kind, w.repo)) return { verdict: "act", confidence, reason: "They would likely let this stand, and they turned this kind on.", evidence };
+  return ask(!p.abstain && p.pick === "proceed" ? "They would likely let this stand, but acting on this kind isn't turned on." : "Not sure what they'd want. Ask them.", evidence, confidence);
 }

@@ -4,6 +4,7 @@
  */
 import { createInterface } from "node:readline";
 import type { Readable, Writable } from "node:stream";
+import { DECISION_KINDS } from "../v3/taxonomy.js";
 import { BadInput, type JudgeInput, type Judgement } from "./judge.js";
 
 export const PROTOCOL_VERSION = "2025-06-18";
@@ -11,13 +12,15 @@ export const PROTOCOL_VERSION = "2025-06-18";
 export const JUDGE_TOOL = {
   name: "judge",
   description:
-    "Ask what this developer would do, from their own history, before interrupting them. Pass exactly one of: " +
-    "command (a shell command you want to run); diff_summary with paths (a change you made); question with options " +
+    "Ask what this developer would do, from their own history, whenever you are choosing between options. Pass exactly one of: " +
+    "kind with situation (any decision: " + DECISION_KINDS.join(", ") + "); command (a shell command you want to run); diff_summary with paths (a change you made); question with options " +
     "(something you were going to ask them); done_summary (your claim that the task is finished); risk (a risky action you are about to take); approach (the approach or wider scope you are choosing). Verdict: " +
     "act = go ahead; ask = ask them as you normally would; hold = don't do it without them, or fix it first.",
   inputSchema: {
     type: "object",
     properties: {
+      kind: { type: "string", enum: [...DECISION_KINDS], description: "The kind of decision you are making" },
+      situation: { type: "string", description: "With kind: what you are about to choose, in a sentence (no code)" },
       command: { type: "string", description: "A shell command you want to run" },
       diff_summary: { type: "string", description: "One or two sentences on what you changed (no code)" },
       paths: { type: "array", items: { type: "string" }, description: "Files the change touches" },

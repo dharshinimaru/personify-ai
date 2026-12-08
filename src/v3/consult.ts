@@ -376,6 +376,19 @@ async function onEvent(d: ConsultDeps, i: ConsultInput, st: SessionState, model:
       }
       carryQueued();
 
+      // The agent consulting `judge`: that choice point goes in the log too.
+      if (isPre && /(^|__)judge$/.test(event.tool?.name ?? "")) {
+        const input = i.raw && typeof i.raw === "object" ? ((i.raw as Record<string, unknown>).tool_input as Record<string, unknown> | undefined) : undefined;
+        const kind = kindOf(str(input?.kind));
+        const situation = str(input?.situation);
+        if (kind && situation) {
+          const context = redactSummary(`asked judge: ${situation}`, 140);
+          const pred = predict(model, { kind, ...(event.repo ? { repo: event.repo } : {}), context: redactSummary(situation, 160), ts: event.timestamp });
+          const outcome: V3Outcome = !pred.abstain && pred.pick === "check" ? "hold" : !pred.abstain && pred.pick === "proceed" && earned(d.store, kind, event.repo) ? "proceed" : "ask";
+          log(d, event, arm, { outcome, reason: "the agent asked what you'd do", kind, context, pred, ms: done(), worth: pred.abstain || outcome !== "proceed", shadow: false });
+        }
+        return res;
+      }
       if (a.routine) {
         st.routine++;
         return res;
