@@ -4,7 +4,7 @@
  */
 import type { DecisionType, RedLine } from "../../shared/schema.js";
 import { askInfoFromText, classify, redactSummary } from "../../ingest/decisions.js";
-import { matchRedLine } from "../redLines.js";
+import { mentionsCredential } from "../redLines.js";
 import { QUESTION_CATEGORIES } from "./keys.js";
 
 export type QuestionCategory = (typeof QUESTION_CATEGORIES)[number];
@@ -79,7 +79,7 @@ const NEVER: Array<[string, RegExp]> = [
 /** Why this question is always the user's, or null. */
 export function neverAnswerReason(q: AgentQuestion, redLines: RedLine[] = []): string | null {
   const t = q.guardText;
-  if (matchRedLine({ description: t }).matched) return "credentials";
+  if (mentionsCredential(t)) return "credentials";
   const category = questionCategory(q);
   if (category === "destructive") return "destructive";
   for (const [why, re] of NEVER) if (re.test(t)) return why;
