@@ -101,6 +101,12 @@ describe("the deep-quiz split in `personify eval`", () => {
     expect(text).toContain("deep-quiz picks (30% held out)");
     expect(text).toContain("baseline + calibration");
     expect(text).toMatch(/picking at random would be \d+%/);
+    // The history block: ceiling above the predictor rows, both splits, both rules.
+    expect(text).toContain("CEILING");
+    expect(text).toContain("repeated templates");
+    expect(text).toContain("unseen templates");
+    expect(text).toContain("same template -> my last answer");
+    expect(text).toContain("Rule 1, Brier");
   });
 });
 

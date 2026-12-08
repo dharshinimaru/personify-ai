@@ -125,15 +125,8 @@ export interface QuestionScore {
   evidence?: string;
 }
 
-/** Throws when the model is unusable; the caller then leaves the question to the user. */
-export async function scoreQuestion(
-  engine: ScoringEngine,
-  q: AgentQuestion,
-  category: string,
-  repo: string | undefined,
-  past: PastAnswer[],
-  rules: Rule[] = [],
-): Promise<QuestionScore> {
+/** The model's own weight on each option, before any history is blended in. Throws when it is unusable. */
+export async function modelOptionWeights(engine: ScoringEngine, q: AgentQuestion, rules: Rule[] = []): Promise<Record<string, number>> {
   const out = await engine.score({
     domain: "coding",
     state: { event: "agent_question", question: redactSummary(q.text, 300), ...(q.proposed ? { agent_suggests: q.proposed } : {}) },
@@ -144,6 +137,19 @@ export async function scoreQuestion(
   });
   const model = out.pick;
   if (!model || model.type !== "choice") throw new Error("no choice distribution");
+  return model.distribution;
+}
+
+/** Throws when the model is unusable; the caller then leaves the question to the user. */
+export async function scoreQuestion(
+  engine: ScoringEngine,
+  q: AgentQuestion,
+  category: string,
+  repo: string | undefined,
+  past: PastAnswer[],
+  rules: Rule[] = [],
+): Promise<QuestionScore> {
+  const model = { distribution: await modelOptionWeights(engine, q, rules) };
   const prior = optionPrior(q, category, repo, past);
   const w = prior.n / (prior.n + PRIOR_K);
   let choice = q.options[0]!;

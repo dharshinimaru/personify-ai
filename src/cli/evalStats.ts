@@ -1,5 +1,6 @@
 /** Numbers for `personify eval`: per-predictor metrics and a paired bootstrap over sessions. */
 import { brier, ece } from "../core/calibration/metrics.js";
+import { renderQuizBlock, type QuizBlock } from "./quizPredict.js";
 
 export const ACT_AT = 0.9;
 export const MIN_CASES = 30;
@@ -163,6 +164,8 @@ export interface EvalSummary {
   personifyModel: string;
   baselineModel: string;
   kinds: KindResult[];
+  /** The deep quiz predicted from your own history: ceiling, reference rows, stack. */
+  quizBlock?: QuizBlock;
 }
 
 export const EVAL_KEY = "eval_summary";
@@ -189,5 +192,6 @@ export function renderEval(s: EvalSummary): string[] {
     const why = !k.enough ? ` (not enough data: ${k.n} cases, needs ${MIN_CASES})` : "";
     lines.push(`    verdict: ${VERDICT_WORDS[k.verdict]}${why}. ${interval}. Event happened in ${k.positives} of ${k.n}${k.baseRateBrier === null ? "" : `; always guessing the old rate scores ${num(k.baseRateBrier)}${beatsBaseRate(k) === false ? " (Personify does no better than that)" : ""}`}.${lucky}${k.failed ? ` ${k.failed} case(s) the model failed on were left out.` : ""}`);
   }
+  if (s.quizBlock) lines.push(...renderQuizBlock(s.quizBlock));
   return lines;
 }

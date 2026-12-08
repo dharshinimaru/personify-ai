@@ -4,8 +4,9 @@
  * redacted. No model is called.
  *
  * Every question is a real trade-off written so a reasonable developer could go either way; the options
- * are fixed wording per template (not per file), so the same option means the same thing every time it
- * appears and your picks can be learned from. The set is made once and saved, so it is resumable:
+ * are fixed wording AND fixed order per template (not per file), so the same option means the same thing
+ * every time it appears and your picks can be learned from. Every question also ends with "Depends (say
+ * on what)": that answer is stored as a condition, not as an option. The set is made once and saved, so it is resumable:
  * answer 20 now, the rest later. Questions are interleaved by kind, so any prefix is even.
  *
  * Answers are `quiz` labels of kind `choice` (kind, repo, option picked, and "depends" notes). Nothing
@@ -39,15 +40,33 @@ export interface DeepQuestion {
   repo: string;
   /** Redacted. */
   stem: string;
-  /** 2 to 4, in the order shown. */
+  /** 2 to 4, in the template's fixed order. "Depends" is added when shown, never stored here. */
   options: string[];
+  /** Which template made it: kind plus its options. Questions from one template are the same question. */
+  template: string;
 }
+
+export const DEPENDS_OPTION = "Depends (say on what)";
+
+/** The same for every question a template makes, whatever order an older saved set showed its options in. */
+export const templateKey = (kind: string, options: string[]): string => `${kind}|${[...options].sort().join("|")}`;
+/** Every template's key, for tests: they must all differ. */
+export const templateKeys = (): string[] => CHOICE_KINDS.flatMap((k) => T[k].map((t) => templateKey(k, t.options)));
 
 // ─── the held-out split ─────────────────────────────────────────────
 
 /** Fixed pseudo-random 30%: depends only on the question, so answering later or in another order never moves it. */
 export function isHeldOut(questionId: string): boolean {
   const h = createHash("sha1").update(HOLDOUT_SALT + questionId).digest();
+  return h.readUInt32BE(0) / 2 ** 32 < HOLDOUT_SHARE;
+}
+
+/**
+ * For the unseen-templates test: a second fixed 30%, of whole templates. Every answer to such a template
+ * is test data there, and no answer to it trains that split. Same rule as above: depends only on the template.
+ */
+export function isTemplateHeldOut(template: string): boolean {
+  const h = createHash("sha1").update(`quiz-holdout-templates-v1:${template}`).digest();
   return h.readUInt32BE(0) / 2 ** 32 < HOLDOUT_SHARE;
 }
 
@@ -181,7 +200,6 @@ export function deepContext(store: Store, history: SessionHistory[], roots: stri
 // ─── building the set ───────────────────────────────────────────────
 
 const sha = (s: string): string => createHash("sha1").update(s).digest("hex");
-const shuffled = (id: string, options: string[]): string[] => [...options].sort((a, b) => sha(id + a).localeCompare(sha(id + b)));
 
 /** Deterministic for a context: no clock, no randomness. */
 export function buildDeepQuiz(ctx: DeepContext, perKind = DEEP_PER_KIND): DeepQuestion[] {
@@ -207,7 +225,7 @@ export function buildDeepQuiz(ctx: DeepContext, perKind = DEEP_PER_KIND): DeepQu
       if (stems.has(stem)) continue;
       stems.add(stem);
       const id = `dq:${sha(`${kind}|${stem}`).slice(0, 12)}`;
-      out[kind].push({ id, kind, repo: repo.name, stem, options: shuffled(id, t.options) });
+      out[kind].push({ id, kind, repo: repo.name, stem, options: [...t.options], template: templateKey(kind, t.options) });
     }
   }
   // Interleaved by kind, so stopping after any number of answers leaves the kinds even.
@@ -218,10 +236,17 @@ export function buildDeepQuiz(ctx: DeepContext, perKind = DEEP_PER_KIND): DeepQu
 
 // ─── saving, resuming, asking ───────────────────────────────────────
 
+/** A set saved before options had a fixed order: put each question's options in its template's order. */
+export function withFixedOrder(q: DeepQuestion): DeepQuestion {
+  const key = templateKey(q.kind, q.options);
+  const t = (T[q.kind] ?? []).find((x) => templateKey(q.kind, x.options) === key);
+  return { ...q, options: t ? [...t.options] : q.options, template: key };
+}
+
 export function savedSet(store: Pick<Store, "getKv">): DeepQuestion[] {
   try {
     const v = JSON.parse(store.getKv(DEEP_KEY) ?? "[]") as unknown;
-    return Array.isArray(v) ? (v as DeepQuestion[]).filter((q) => typeof q?.id === "string" && Array.isArray(q.options)) : [];
+    return Array.isArray(v) ? (v as DeepQuestion[]).filter((q) => typeof q?.id === "string" && Array.isArray(q.options)).map(withFixedOrder) : [];
   } catch {
     return [];
   }
@@ -229,19 +254,45 @@ export function savedSet(store: Pick<Store, "getKv">): DeepQuestion[] {
 
 export const deepAnswers = (store: Pick<Store, "listLabels">): ExtraLabel[] => store.listLabels("quiz").filter((l) => l.kind === "choice");
 
-/** "2", "2 but only with tests", "d only if the change is tiny", "depends: it varies". */
-export function parseDeepAnswer(raw: string, options: string[]): { chosen: string; depends?: string } | undefined {
+export interface DeepAnswer {
+  chosen: string;
+  depends?: string;
+}
+
+/**
+ * "2", "2 but only with tests", "d only if the change is tiny", or the number of the last option
+ * ("Depends"). A bare "depends" comes back as `{ chosen: "depends" }` with no condition: the caller asks
+ * what it depends on. Undefined means invalid (a number out of range, or not a pick at all): ask again.
+ */
+export function parseDeepAnswer(raw: string, options: string[]): DeepAnswer | undefined {
   const t = raw.trim();
   const dep = /^(?:d|depends)\b[\s:.,-]*(.*)$/i.exec(t);
-  if (dep) return dep[1]!.trim() ? { chosen: "depends", depends: redactSummary(dep[1]!, 160) } : undefined;
-  const pick = /^(\d)\b[\s:.,-]*(.*)$/.exec(t);
+  const word = dep ? dep[1]! : undefined;
+  const pick = dep ? null : /^(\d+)\b[\s:.,-]*(.*)$/.exec(t);
   const n = pick ? Number(pick[1]) : NaN;
+  if (dep || n === options.length + 1) {
+    const cond = (word ?? pick![2]!).trim();
+    return cond ? { chosen: "depends", depends: redactSummary(cond, 160) } : { chosen: "depends" };
+  }
   if (!pick || !Number.isInteger(n) || n < 1 || n > options.length) return undefined;
   const note = pick[2]!.trim();
   return { chosen: options[n - 1]!, ...(note ? { depends: redactSummary(note, 160) } : {}) };
 }
 
-export async function runDeepQuiz(store: Store, io: Prompter, questions: DeepQuestion[], now: () => Date = () => new Date()): Promise<number> {
+/** The newest earlier answer to another question from the same template, in words. */
+export function lastTimePicked(q: DeepQuestion, answers: ExtraLabel[]): { repo?: string; text: string } | undefined {
+  const same = answers.filter((l) => l.id !== labelIdOf(q.id) && l.options && l.choiceKind === q.kind && templateKey(q.kind, l.options) === q.template);
+  const last = same.sort((a, b) => a.ts.localeCompare(b.ts)).at(-1);
+  if (!last?.chosen) return undefined;
+  return { ...(last.repo ? { repo: last.repo } : {}), text: last.chosen === "depends" ? `${DEPENDS_OPTION}: ${last.depends ?? ""}`.trim() : last.chosen };
+}
+
+export interface DeepRunOptions {
+  /** Show what you picked last time for the same template. Only here: elsewhere it would bend your answers. */
+  review?: boolean;
+}
+
+export async function runDeepQuiz(store: Store, io: Prompter, questions: DeepQuestion[], now: () => Date = () => new Date(), opts: DeepRunOptions = {}): Promise<number> {
   const done = new Set(deepAnswers(store).map((l) => l.id));
   const pending = questions.filter((q) => !done.has(labelIdOf(q.id)));
   if (pending.length === 0) {
@@ -249,19 +300,48 @@ export async function runDeepQuiz(store: Store, io: Prompter, questions: DeepQue
     return 0;
   }
   io.print(`  ${questions.length - pending.length} of ${questions.length} answered. Each question has no right answer: pick what you'd want from your agent.`);
-  io.print(`  Type a number; "d <what it depends on>" if it depends; Enter skips (it comes back next time); q stops.`);
+  io.print(`  Type a number (the last is "${DEPENDS_OPTION}"); Enter skips (it comes back next time); q stops.`);
+  if (opts.review) io.print("  Review mode: you'll see what you picked last time for the same kind of question. Those answers are kept apart when your consistency is measured.");
   let saved = 0;
   for (const q of pending) {
     const at = questions.indexOf(q) + 1;
     io.print("");
     io.print(`${at}/${questions.length} · ${q.kind.replace(/_/g, " ")} · ${q.repo}`);
     io.print(`  ${q.stem}`);
-    for (const [i, o] of q.options.entries()) io.print(`    ${i + 1}. ${o}`);
-    const answer = (await io.ask(`  Your pick? [1-${q.options.length}, d <it depends on…>]`)).trim();
-    if (answer.toLowerCase() === "q" || io.eof()) break;
-    const given = parseDeepAnswer(answer, q.options);
+    for (const [i, o] of [...q.options, DEPENDS_OPTION].entries()) io.print(`    ${i + 1}. ${o}`);
+    const before = opts.review ? lastTimePicked(q, deepAnswers(store)) : undefined;
+    if (before) io.print(`  Last time${before.repo ? ` (repo ${before.repo})` : ""} you picked: ${before.text}`);
+    let given: DeepAnswer | undefined;
+    let stop = false;
+    for (;;) {
+      const answer = (await io.ask(`  Your pick? [1-${q.options.length + 1}]`)).trim();
+      if (answer.toLowerCase() === "q" || io.eof()) {
+        stop = true;
+        break;
+      }
+      if (answer === "") break;
+      given = parseDeepAnswer(answer, q.options);
+      if (!given) {
+        io.print(`  "${answer}" isn't one of the options. Pick 1 to ${q.options.length + 1}, Enter to skip, or q to stop.`);
+        continue;
+      }
+      if (given.chosen === "depends" && !given.depends) {
+        const cond = (await io.ask("  Depends on what?")).trim();
+        if (io.eof()) {
+          stop = true;
+          given = undefined;
+        } else if (cond) given = { chosen: "depends", depends: redactSummary(cond, 160) };
+        else {
+          io.print("  A \"depends\" needs the condition. Say what it depends on, or pick an option.");
+          given = undefined;
+          continue;
+        }
+      }
+      break;
+    }
+    if (stop) break;
     if (!given) continue;
-    store.upsertLabel({ id: labelIdOf(q.id), source: "quiz", ts: now().toISOString(), repo: q.repo, kind: "choice", choiceKind: q.kind, subject: q.stem, options: q.options, ...given });
+    store.upsertLabel({ id: labelIdOf(q.id), source: "quiz", ts: now().toISOString(), repo: q.repo, kind: "choice", choiceKind: q.kind, subject: q.stem, options: q.options, ...given, ...(before ? { anchored: true } : {}) });
     saved++;
   }
   const total = deepAnswers(store).length;
@@ -271,7 +351,7 @@ export async function runDeepQuiz(store: Store, io: Prompter, questions: DeepQue
 }
 
 /** `personify quiz --deep`: makes the set once (from your included repos), then asks what is left. */
-export async function deepQuizCommand(env: CliEnv, io: Prompter, now: () => Date = () => new Date()): Promise<number> {
+export async function deepQuizCommand(env: CliEnv, io: Prompter, now: () => Date = () => new Date(), opts: DeepRunOptions = {}): Promise<number> {
   if (!existsSync(env.dbPath)) {
     io.print("Nothing learned yet. Run `personify init` first.");
     return 1;
@@ -292,7 +372,7 @@ export async function deepQuizCommand(env: CliEnv, io: Prompter, now: () => Date
       io.print(`  Made ${set.length} questions from ${ctx.repos.length} repo${ctx.repos.length === 1 ? "" : "s"} on this machine. Nothing leaves it.`);
       if (set.length < DEEP_PER_KIND * CHOICE_KINDS.length) io.print(`  That is fewer than ${DEEP_PER_KIND * CHOICE_KINDS.length}: your repos and history didn't give enough distinct files, commands and tasks for more.`);
     }
-    await runDeepQuiz(store, io, set, now);
+    await runDeepQuiz(store, io, set, now, opts);
     return 0;
   } finally {
     store.close();

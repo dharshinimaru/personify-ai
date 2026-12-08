@@ -56,3 +56,31 @@ here answers it for you. With no scorable answers `personify eval` adds no quiz 
 Implementation notes (none of these change the rule above): the deep-quiz row is judged against the
 "baseline + calibration" row, not the plain baseline; training answers carry full weight in Personify's
 record of your earlier picks; held-out membership is `isHeldOut` in `src/cli/deepQuiz.ts`.
+
+## Addendum: predicting your picks from your own history (written before the first run of this code)
+
+Same data, same fixed 30% answer hold-out. Fixed in `src/cli/quizPredict.ts` before any held-out answer
+was scored; none of it is tuned on a test split.
+
+- **Question templates.** Each template has one fixed option order, plus a last option "Depends (say on
+  what)" stored as a condition. A template's key is its kind plus its options, so older answers (shown
+  shuffled) still group with the right template.
+- **Ceiling.** Self-consistency: over templates answered more than once, the share of answer pairs that
+  picked the same option. Answers given in `--review` mode (last pick on screen) are flagged and left out
+  of it, and out of both test splits.
+- **Rows.** random; majority per category (smoothed counts of the option picked in the kind); same
+  template -> my last answer (all probability on it; absent when there is none); my history; model alone;
+  the stack.
+- **History.** Same-template answers (else same category), weight 0.97 per newer answer, x2 for the same
+  repo, add-one smoothing.
+- **Stack.** Conditional logit over the options (L2 = 1), features: log template prior, log category
+  prior, same-repo share, option is cautious, risky repo (trading/crypto) x cautious, log model
+  probability. Features for each training answer come from the other training answers. Temperature
+  calibration on 5-fold cross-fitted scores. Abstains when its top probability is below 0.6.
+- **Splits.** *Repeated templates*: held-out answers whose template has a training answer; trained on
+  the other 70%. *Unseen templates*: a second fixed 30%, of whole templates (`isTemplateHeldOut`); every
+  answer to those is test, none trains, and no held-out answer trains.
+- **Metric.** Multiclass Brier (sum over options of squared error; random on k options is 1 - 1/k) and
+  top-1. Interval on the Brier difference: resampling repo x kind clusters, 4000 reps, seed 7.
+- **Success.** (1) stack Brier below "same template -> my last answer" on repeated templates; (2) stack
+  top-1 within 10 points of the ceiling. Top-1 is the forced pick; the abstaining accuracy is shown too.

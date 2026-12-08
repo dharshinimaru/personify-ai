@@ -56,7 +56,7 @@ export async function evalCommand(args: string[], env: CliEnv, deps: EvalDeps = 
       for (const s of extractDecisionsBySession(turns, { userId: "local" })) for (const d of s.decisions) sessionOf.set(d.id, s.sessionId);
     }
     let last = "";
-    const kinds = await runEval({
+    const out = await runEval({
       store, history, sessionOf, llm, scoring, baseline, dir: env.personifyDir,
       ...(limit ? { limit } : {}),
       onProgress: (kind, i, n) => {
@@ -68,7 +68,8 @@ export async function evalCommand(args: string[], env: CliEnv, deps: EvalDeps = 
       ranAt: (deps.now ?? (() => new Date()))().toISOString(),
       personifyModel: deps.personifyName ?? cfg.model,
       baselineModel: deps.baselineName ?? cfg.model,
-      kinds,
+      kinds: out.kinds,
+      ...(out.quizBlock ? { quizBlock: out.quizBlock } : {}),
     };
   } finally {
     store.close();

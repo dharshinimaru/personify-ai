@@ -17,7 +17,7 @@ import { HierarchicalCalibrator } from "../core/calibration/index.js";
 import { DoneCheckDetector, selectActiveRules } from "../engine/doneCheck.js";
 import { BASE_RATE } from "../engine/shadow.js";
 import { objectsToWork } from "../engine/feedback.js";
-import { questionCategory, neverAnswerReason, scoreQuestion, type AgentQuestion, type PastAnswer } from "../engine/behaviour/question.js";
+import { questionCategory, neverAnswerReason, modelOptionWeights, scoreQuestion, type AgentQuestion, type PastAnswer } from "../engine/behaviour/question.js";
 import { applyWork, evidenceFrom, mayActOnWork, observeWork, scoreWork, sentBack, WORK_QUESTION, workCalibrator, workPrior, workState } from "../engine/behaviour/work.js";
 import { redactSummary } from "../ingest/decisions.js";
 import { isRewrite } from "../ingest/rewrites.js";
@@ -27,7 +27,8 @@ import type { Store } from "../daemon/store.js";
 import { requestFor, replayHistory, splitByTime, SOURCE_SHARE } from "./replay.js";
 import { askedIn } from "./replayBehaviours.js";
 import { isDoneClaim } from "./audit.js";
-import { heldOut, scorableAnswers } from "./deepQuiz.js";
+import { deepAnswers, heldOut, isHeldOut, isTemplateHeldOut, scorableAnswers } from "./deepQuiz.js";
+import { quizBlock, toQA, type Dist, type QuizBlock } from "./quizPredict.js";
 import { ACT_AT, summarizeKind, type KindResult, type Pair } from "./evalStats.js";
 
 /** One way of asking the baseline: `invert` when "yes" means the event did not happen. */
@@ -215,7 +216,13 @@ async function calibrateBaseline(domain: string, train: (() => Promise<{ p: numb
 
 const rate = (ys: boolean[]): number | null => (ys.length ? ys.filter(Boolean).length / ys.length : null);
 
-export async function runEval(o: EvalInput): Promise<KindResult[]> {
+export interface EvalOutput {
+  kinds: KindResult[];
+  /** The deep quiz predicted from your own history (absent with no answers). */
+  quizBlock?: QuizBlock;
+}
+
+export async function runEval(o: EvalInput): Promise<EvalOutput> {
   const decisions = o.store.listDecisions().filter((d) => d.source === "history");
   const rules = o.store.listRules({ activeOnly: true });
   const redLines = o.store.getSettings()?.redLines ?? [];
@@ -229,7 +236,8 @@ export async function runEval(o: EvalInput): Promise<KindResult[]> {
   const progress = (kind: string, i: number, n: number): void => o.onProgress?.(kind, i, n);
   const four = [await permission(), await done(), await questions(), await work()];
   const deep = await quiz();
-  return deep ? [...four, deep] : four;
+  const block = await historyBlock();
+  return { kinds: deep ? [...four, deep] : four, ...(block ? { quizBlock: block } : {}) };
 
   async function permission(): Promise<KindResult> {
     const { source } = splitByTime(decisions);
@@ -446,5 +454,38 @@ export async function runEval(o: EvalInput): Promise<KindResult[]> {
       }
     }
     return summarizeKind("quiz", pairs, train.length, null, failed);
+  }
+
+  /**
+   * The deep quiz again, but predicted from your own earlier picks (src/cli/quizPredict.ts): the ceiling,
+   * the reference rows, the history predictor and the stack, on two test splits. Same fixed held-out 30%.
+   */
+  async function historyBlock(): Promise<QuizBlock | undefined> {
+    const labels = scorableAnswers(o.store.listLabels("quiz"));
+    if (labels.length === 0) return undefined;
+    const memory = memoryAt("\uffff");
+    const answers = labels.map(toQA);
+    // The model's weights over each question's options: it never sees any answer, so one pass serves every split.
+    const dists = new Map<string, Dist>();
+    for (const [i, l] of labels.entries()) {
+      progress("quiz history: model", i, labels.length);
+      const x = answers[i]!;
+      const fallback = x.options.map(() => 1 / x.options.length);
+      try {
+        const w = await modelOptionWeights(o.scoring, { text: l.subject, options: l.options!, multiSelect: false, guardText: l.subject }, active(memory.rules, l.repo));
+        const sum = x.options.reduce((a, opt) => a + Math.max(0, w[opt] ?? 0), 0);
+        dists.set(x.id, sum > 0 ? x.options.map((opt) => Math.max(0, w[opt] ?? 0) / sum) : fallback);
+      } catch {
+        dists.set(x.id, fallback);
+      }
+    }
+    return quizBlock({
+      answers,
+      depends: deepAnswers(o.store).filter((l) => l.chosen === "depends").length,
+      heldAnswer: (id) => isHeldOut(id.replace(/^quiz:/, "")),
+      heldTemplate: isTemplateHeldOut,
+      model: (x) => dists.get(x.id)!,
+      ...(o.limit ? { limit: o.limit } : {}),
+    });
   }
 }

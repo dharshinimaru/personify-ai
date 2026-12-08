@@ -64,6 +64,8 @@ export interface ExtraLabel {
   choiceKind?: "ask_or_proceed" | "risk" | "approach" | "scope" | "done";
   /** choice: what it depends on, in their words (redacted). */
   depends?: string;
+  /** choice: answered with "last time you picked…" on screen (review mode), so it isn't an independent pick. */
+  anchored?: boolean;
 }
 
 /** A quiz or review label counts this much against one live answer. */
