@@ -27,8 +27,9 @@ import type {
 } from "../shared/schema.js";
 
 import type { ExtraLabel, LabelSource, WorkRecord } from "../engine/behaviour/workTypes.js";
+import type { V3Record, V3Source } from "../v3/record.js";
 
-export const SCHEMA_VERSION = 5;
+export const SCHEMA_VERSION = 6;
 
 /**
  * An escalation waiting for the user (Track B writes, Track C's `inbox` reads).
@@ -141,6 +142,12 @@ export interface Store {
   /** Labels from outside live use (setup quiz, PR reviews). Never counted toward readiness. */
   upsertLabel(l: ExtraLabel): void;
   listLabels(source?: LabelSource): ExtraLabel[];
+
+  /** v3: every decision, whatever its source (live calls, history, reviews, quiz). */
+  upsertV3(r: V3Record): void;
+  getV3(id: string): V3Record | undefined;
+  /** Oldest first. */
+  listV3(filter?: { sessionId?: string; repo?: string; source?: V3Source; kind?: string; since?: string }): V3Record[];
 
   close(): void;
 }
@@ -305,6 +312,20 @@ const MIGRATIONS: string[] = [
     ts TEXT NOT NULL,
     data TEXT NOT NULL
   );
+  `,
+  // v6: one record per decision for the v3 model, log and review. Additive only.
+  `
+  CREATE TABLE IF NOT EXISTS v3_decisions (
+    id TEXT PRIMARY KEY,
+    session_id TEXT,
+    repo TEXT,
+    ts TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    source TEXT NOT NULL,
+    data TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_v3_session ON v3_decisions(session_id, ts);
+  CREATE INDEX IF NOT EXISTS idx_v3_kind ON v3_decisions(kind, ts);
   `,
 ];
 
@@ -672,6 +693,25 @@ export function openStore(dbPath?: string): Store {
           ? db.prepare(`SELECT data FROM extra_labels WHERE source = ? ORDER BY ts ASC, rowid ASC`).all(source)
           : db.prepare(`SELECT data FROM extra_labels ORDER BY ts ASC, rowid ASC`).all()) as { data: string }[],
       ),
+
+    upsertV3(r) {
+      db.prepare(
+        `INSERT INTO v3_decisions (id, session_id, repo, ts, kind, source, data) VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET session_id=excluded.session_id, repo=excluded.repo, ts=excluded.ts, kind=excluded.kind, source=excluded.source, data=excluded.data`,
+      ).run(r.id, r.sessionId ?? null, r.repo ?? null, r.ts, r.kind, r.source, json(r));
+    },
+    getV3: (id) => parse<V3Record>(db.prepare(`SELECT data FROM v3_decisions WHERE id = ?`).get(id) as { data: string } | undefined),
+    listV3(f = {}) {
+      const where: string[] = [];
+      const args: string[] = [];
+      if (f.sessionId) where.push("session_id = ?"), args.push(f.sessionId);
+      if (f.repo) where.push("repo = ?"), args.push(f.repo);
+      if (f.source) where.push("source = ?"), args.push(f.source);
+      if (f.kind) where.push("kind = ?"), args.push(f.kind);
+      if (f.since) where.push("ts >= ?"), args.push(f.since);
+      const sql = `SELECT data FROM v3_decisions${where.length ? ` WHERE ${where.join(" AND ")}` : ""} ORDER BY ts ASC, rowid ASC`;
+      return parseAll<V3Record>(db.prepare(sql).all(...args) as { data: string }[]);
+    },
 
     close() {
       db.close();

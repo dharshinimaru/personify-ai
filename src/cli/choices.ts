@@ -53,13 +53,13 @@ export interface ChoicePoint {
   redirected?: boolean;
 }
 
-const RISKY_COMMAND =
+export const RISKY_COMMAND =
   /(^|[;&|(]\s*|\bsudo\s+)(rm\s+-\w*[rf]|rmdir\b|git\s+(push|reset\s+--hard|clean|rebase|checkout\s+--|branch\s+-D|stash\s+drop)|(npm|pnpm|yarn)\s+publish|terraform\s+(apply|destroy)|kubectl\s+(apply|delete)|docker\s+(rm|push|system\s+prune))\b|--force\b|\bdrop\s+(table|database)\b|\btruncate\s+table\b|\bmigrate\b|\bdeploy\b|\bsudo\b|curl[^|\n]*\|\s*(ba)?sh\b/i;
 /** Tools that send something to other people. */
 const OUTWARD_TOOL = /(^|__)(send_message|send_email|send_draft|post_message|create_pull_request|publish)\w*$/i;
 /** The command with here-document bodies removed: what a script writes is not what the shell runs. */
 const shellOnly = (cmd: string): string => cmd.replace(/<<-?\s*(['"]?)(\w+)\1[\s\S]*?(\n\s*\2\b|$)/g, " ");
-const RISKY_PATH = /(^|\/)(\.env[\w.]*|\.ssh|\.github\/workflows|migrations?|schema\.sql|secrets?|credentials?)(\/|\.|$)|(^|\/)(package-lock\.json|yarn\.lock|pnpm-lock\.yaml)$/i;
+export const RISKY_PATH = /(^|\/)(\.env[\w.]*|\.ssh|\.github\/workflows|migrations?|schema\.sql|secrets?|credentials?)(\/|\.|$)|(^|\/)(package-lock\.json|yarn\.lock|pnpm-lock\.yaml)$/i;
 const REDIRECT =
   /\b(instead|rather than|actually|let'?s (not|use|go|try|keep)|(change|switch|swap) (it |this |that )?to|not like that|different (way|approach)|simpler|too (much|complex|many|big)|only (do|change|touch|need)|(just|only) (keep|do)|don'?t (add|create|touch|change|use|need)|no need (for|to)|keep it)\b/i;
 const NEW_BRIEF = /^\s*(<\\?pasted_content|\[Image\b)/i;
