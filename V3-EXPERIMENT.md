@@ -65,4 +65,14 @@ AND at least 30 test turns were flagged-or-reworked in total; "not enough data" 
 otherwise "not useful yet".
 
 ## Addenda
-(none yet)
+**2026-12-07, after the first per-kind table had been seen.**
+- A counting bug was fixed: past turns that changed files were in the data twice (once as a work turn,
+  once as a decision record). The split went from 644/276 to 619/266 cases. No rule, threshold or verdict
+  definition changed, and no kind's verdict changed.
+- Section 3's predictor as built is a regularised logistic regression on the listed turn features plus
+  scope, rename, end-to-end run, uncommitted, TODO and size. It has no separate per-folder record and no
+  extra calibration step (folders enter only as "a folder this repo hasn't used"). The cut and verdict
+  rules are as written. No result had been produced by it that this could favour: the data was too small
+  for a verdict.
+- The live pre-review blocks at P(sent back) of 0.5 or more (P(accept) below 0.5), only once `done` has
+  earned trust. That live threshold is not the offline estimate's cut.
