@@ -34,6 +34,8 @@ export interface Evidence {
   files: string[];
   bad: boolean;
   weight: number;
+  /** A quiz answer: it moves the estimate, but is never quoted or enough to act on. */
+  quiz?: boolean;
 }
 
 export function evidenceFrom(records: WorkRecord[], labels: ExtraLabel[] = []): Evidence[] {
@@ -41,7 +43,7 @@ export function evidenceFrom(records: WorkRecord[], labels: ExtraLabel[] = []): 
   const out: Evidence[] = records.filter((r) => r.label && !r.auto).map((r) => ({ ...(r.repo ? { repo: r.repo } : {}), files: r.files, bad: sentBack(r), weight: 1 }));
   for (const l of labels) {
     if (l.kind !== "work" || l.yes === undefined || !l.files?.length) continue;
-    out.push({ ...(l.repo ? { repo: l.repo } : {}), files: l.files, bad: l.yes, weight: EXTRA_WEIGHT });
+    out.push({ ...(l.repo ? { repo: l.repo } : {}), files: l.files, bad: l.yes, weight: EXTRA_WEIGHT, ...(l.source === "quiz" ? { quiz: true } : {}) });
   }
   return out;
 }
@@ -57,19 +59,22 @@ export interface WorkPrior {
   /** Smoothed share sent back, and how much stands behind it. */
   p: number;
   n: number;
-  /** The folder the user sends back most among those touched; absent with no record. */
+  /** The folder the user sends back most among those touched, counted without quiz answers; absent with no record. */
   worst?: PathRecord;
 }
 
 export function workPrior(change: Pick<WorkChange, "files">, repo: string | undefined, evidence: Evidence[]): WorkPrior {
   const here = repo ? evidence.filter((e) => e.repo === repo) : evidence;
-  const records = patternsOf(change.files).map((pattern) => {
-    const touching = here.filter((e) => e.files.some((f) => folderPattern(f) === pattern));
-    return { pattern, n: touching.reduce((n, e) => n + e.weight, 0), bad: touching.reduce((n, e) => n + (e.bad ? e.weight : 0), 0) };
-  });
+  const recordsOf = (from: Evidence[]): PathRecord[] =>
+    patternsOf(change.files).map((pattern) => {
+      const touching = from.filter((e) => e.files.some((f) => folderPattern(f) === pattern));
+      return { pattern, n: touching.reduce((n, e) => n + e.weight, 0), bad: touching.reduce((n, e) => n + (e.bad ? e.weight : 0), 0) };
+    });
   const rate = (r: { n: number; bad: number }): number => (r.bad + 1) / (r.n + 2);
-  const worst = records.filter((r) => r.n >= 2).sort((a, b) => rate(b) - rate(a) || b.n - a.n)[0];
-  if (worst) return { p: rate(worst), n: worst.n, worst };
+  const worstOf = (rs: PathRecord[]): PathRecord | undefined => rs.filter((r) => r.n >= 2).sort((a, b) => rate(b) - rate(a) || b.n - a.n)[0];
+  const trained = worstOf(recordsOf(here));
+  const worst = worstOf(recordsOf(here.filter((e) => !e.quiz)));
+  if (trained) return { p: rate(trained), n: trained.n, ...(worst ? { worst } : {}) };
   const overall = { n: here.reduce((n, e) => n + e.weight, 0), bad: here.reduce((n, e) => n + (e.bad ? e.weight : 0), 0) };
   // The user's overall rate is weak evidence about one folder: cap how much it counts.
   return { p: rate(overall), n: Math.min(overall.n, PRIOR_K) };

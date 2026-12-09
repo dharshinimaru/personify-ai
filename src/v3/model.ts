@@ -51,6 +51,8 @@ interface Item {
   tok: Set<string>;
   y: number; // 1 = check
   w: number;
+  /** A quiz answer: it trains, but is never counted as something they did. */
+  quiz: boolean;
 }
 
 const toItem = (r: V3Record): Item => ({
@@ -61,6 +63,7 @@ const toItem = (r: V3Record): Item => ({
   tok: new Set(tokens(r.context)),
   y: r.choice === OPT_CHECK ? 1 : 0,
   w: r.weight,
+  quiz: r.source === "quiz",
 });
 
 export interface Situation {
@@ -79,10 +82,10 @@ export interface Prior {
   p: number;
   /** The deepest level with evidence of its own. */
   level: Level;
-  /** Weighted cases at that level, and how many of them were "check". */
+  /** Weighted cases at that level, and how many of them were "check" (for an exact match, counted without quiz answers). */
   n: number;
   check: number;
-  /** Cases of the kind and of the exact situation, unweighted by source, for the evidence line. */
+  /** Cases of the kind and of the exact situation, unweighted by source and without quiz answers, for the evidence line. */
   kindN: number;
   exactN: number;
   /** Cases of the kind where they pushed back, unweighted. */
@@ -156,8 +159,9 @@ export function rawPrior(m: Pick<V3Model, "items" | "byKind">, s: Situation, upt
     const w = it.w * decay(it.t) * (s.repo && it.repo === s.repo ? SAME_REPO : 1);
     kW += w;
     kY += w * it.y;
-    kN++;
-    kC += it.y;
+    const real = it.quiz ? 0 : 1;
+    kN += real;
+    kC += real * it.y;
     const sim = jaccard(tok, it.tok);
     if (sim > 0) {
       sW += w * sim;
@@ -166,8 +170,8 @@ export function rawPrior(m: Pick<V3Model, "items" | "byKind">, s: Situation, upt
     if (it.sig === sig) {
       eW += w;
       eY += w * it.y;
-      eN++;
-      eCheck += it.y;
+      eN += real;
+      eCheck += real * it.y;
     }
   }
   const pK = (kY + SHRINK.kind * pG) / (kW + SHRINK.kind);

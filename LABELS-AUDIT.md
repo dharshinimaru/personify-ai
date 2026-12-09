@@ -143,3 +143,9 @@ Still under the 30 test turns the rule needs. No kind has a "better" verdict.
   branch) are missed or counted as they are now.
 - A later edit of yours to a file only the shell wrote is still not noticed, so such a turn is labelled from
   your next message alone.
+
+## 2026-12-08: quiz answers left out of the quoted counts
+
+Quiz answers still train the model and the work check's estimate. They are no longer counted in "pushed back
+on N of M" (steers, the log, the session watch list, `judge`) or in the work check's "sends back N of M", so
+they can no longer meet the minimum of real push-backs needed to steer or send work back.
