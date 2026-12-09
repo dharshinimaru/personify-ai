@@ -21,6 +21,8 @@ import type { ScoringEngine } from "../daemon/localScoring.js";
 import type { Store } from "../daemon/store.js";
 import { isReadOnlyBash } from "../engine/activity.js";
 import { selectInjectableRules } from "../engine/doneCheck.js";
+import { consented } from "../engine/turnFeedback.js";
+import { snapshot } from "../ingest/gitTurns.js";
 import { repoFromCwd, scopeContext, type RepoInfo } from "../engine/repoScope.js";
 import { splitGoal, taskIdFor } from "../engine/taskGoal.js";
 import { redactSummary } from "../ingest/decisions.js";
@@ -338,6 +340,8 @@ async function onEvent(d: ConsultDeps, i: ConsultInput, st: SessionState, model:
       labelPending(d.store, event.sessionId, i.raw && typeof i.raw === "object" ? (i.raw as Record<string, unknown>).prompt : undefined, (r) => learn(d.store, r), event.timestamp);
       st.loops = 0;
       st.todo = false;
+      const root = info.root ?? event.cwd;
+      st.git = consented(d.store, root) ? snapshot(root, event.timestamp) : undefined;
       st.allowed = explicitAllowances(i.raw && typeof i.raw === "object" ? (i.raw as Record<string, unknown>).prompt : undefined);
       st.forbidden = explicitProhibitions(i.raw && typeof i.raw === "object" ? (i.raw as Record<string, unknown>).prompt : undefined);
       st.reminded = [];

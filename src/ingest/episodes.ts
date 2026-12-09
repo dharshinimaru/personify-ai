@@ -7,6 +7,7 @@
 import { relative, isAbsolute } from "node:path";
 import { parseTranscriptText, type ParsedTurn } from "./claudeTranscripts.js";
 import type { ToolUse } from "../shared/schema.js";
+import type { GitFile } from "./gitTurns.js";
 import { summarizePrompt, isTrivial } from "../engine/taskGoal.js";
 
 export interface AskCall {
@@ -31,6 +32,10 @@ export interface Episode {
   failed?: string[];
   /** Files this turn edited that the user changed afterwards. */
   rewritten?: string[];
+  /** When each tool call was made and when its result arrived, by tool use id. */
+  ran?: Record<string, { from: string; to?: string }>;
+  /** Files git shows this turn committed, whatever tool wrote them (ingest/gitTurns.ts). */
+  gitFiles?: GitFile[];
   /** The agent's last text in the turn (raw, in memory). */
   finalText: string;
   /** The user's next message and when it arrived; absent for a session's last turn. */
@@ -138,6 +143,7 @@ export function sessionsFromTranscript(text: string): SessionHistory[] {
             askById.set(u.id, call);
           } else {
             cur.actions.push(u);
+            (cur.ran ??= {})[u.id] = { from: t.timestamp };
             const p = pathOf(u.input);
             if (p && EDIT_TOOLS.has(u.name)) {
               edited.add(p);
@@ -151,6 +157,8 @@ export function sessionsFromTranscript(text: string): SessionHistory[] {
       }
       for (const r of t.toolResults) {
         if (r.isError) (cur.failed ??= []).push(r.toolUseId);
+        const span = cur.ran?.[r.toolUseId];
+        if (span) span.to = t.timestamp;
         const call = askById.get(r.toolUseId);
         if (call && !r.isError) call.answers = parseAnswers(r.content ?? "");
       }

@@ -160,6 +160,8 @@ export async function forgetRepo(env: CliEnv, io: Prompter, repo: string, opts: 
       db.prepare("DELETE FROM decisions WHERE repo = ?").run(repo);
       if (hasV3) db.prepare("DELETE FROM v3_decisions WHERE repo = ?").run(repo);
       if (tables.has("kv")) {
+        // Session state holds the repo's uncommitted paths at the last prompt.
+        for (const id of sessions) db.prepare("DELETE FROM kv WHERE key = ?").run(`v3:s:${id}`);
         const row = db.prepare("SELECT value FROM kv WHERE key = 'agent_never'").get() as { value: string } | undefined;
         if (row) {
           const kept = (JSON.parse(row.value) as { repo?: string }[]).filter((r) => r.repo !== repo);

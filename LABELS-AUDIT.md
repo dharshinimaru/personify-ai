@@ -112,3 +112,34 @@ re-read the 53 it leaves alone in full, so what it still misses is unknown.
   audit only removed them from testing.
 - **Your installed store keeps its old labels** until `personify dev eval` is run again.
 - The split change is recorded as an addendum in [V3-EXPERIMENT.md](V3-EXPERIMENT.md).
+
+## 2026-12-08: file-changing turns read from git
+
+A turn now changes files if an edit tool did, or git shows it did, in the repo the agent ran in. Same history
+snapshot, temporary home, `personify dev eval --kinds`. "Before" reproduces the "after" column above.
+
+| | before | after |
+| --- | --- | --- |
+| past turns that changed files (of 212) | 45 | 90 |
+| file-changing turns with a label: reworked | 4 of 35 | 11 of 73 |
+| pre-review estimate: train / test turns | 24 / 11 | 51 / 22 |
+| pre-review estimate: reworked in test | 18% | 14% |
+| pre-review estimate: flagged | 0 | 0 |
+| pre-review estimate: verdict | not enough data | not enough data |
+| all kinds: train / test cases | 620 / 175 | 660 / 191 |
+| `scope`: train / test | 12 / 1 | 46 / 15 |
+| `approach`: train / test | 14 / 7 | 19 / 10 |
+
+Still under the 30 test turns the rule needs. No kind has a "better" verdict.
+
+**History and live do not see the same things.**
+- Live compares the tree at your prompt with the tree at the stop, so uncommitted shell changes count. It runs
+  only for turns with a shell command that may write. Edits you or another session make during such a turn are
+  counted too.
+- History has only commits. A past turn gets the ones authored while its own `git commit`, `cherry-pick`,
+  `revert` or `am` call was running, less files an earlier turn's edit tool had left uncommitted. Shell changes
+  never committed, or committed by a script, are still missed: 56 turns ran a writing shell command and show no
+  change, and how many of those changed files is unknown. Commits since rewritten (squash, amend, deleted
+  branch) are missed or counted as they are now.
+- A later edit of yours to a file only the shell wrote is still not noticed, so such a turn is labelled from
+  your next message alone.

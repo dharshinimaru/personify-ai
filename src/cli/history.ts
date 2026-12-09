@@ -7,6 +7,7 @@ import { readFile } from "node:fs/promises";
 import { parseTranscriptText, type ParsedTurn } from "../ingest/claudeTranscripts.js";
 import { basename } from "node:path";
 import { sessionsFromTranscript, type SessionHistory } from "../ingest/episodes.js";
+import { addGitChanges } from "../ingest/gitTurns.js";
 import { createAuditLog } from "../ingest/privacy/audit.js";
 import { isForbiddenPath } from "../ingest/privacy/forbidden.js";
 import { loadIntentIgnore, shouldIngest, type IntentIgnore } from "../ingest/privacy/ignore.js";
@@ -37,7 +38,9 @@ async function* transcriptTexts(env: CliEnv, includedRepos: string[]): AsyncGene
 export async function loadHistory(env: CliEnv, includedRepos: string[]): Promise<SessionHistory[]> {
   const out: SessionHistory[] = [];
   for await (const text of transcriptTexts(env, includedRepos)) out.push(...sessionsFromTranscript(text));
-  return out.sort((a, b) => (a.episodes[0]!.start < b.episodes[0]!.start ? -1 : 1));
+  out.sort((a, b) => (a.episodes[0]!.start < b.episodes[0]!.start ? -1 : 1));
+  addGitChanges(out);
+  return out;
 }
 
 /** The same transcripts as parsed turns, for the decision extractor. */

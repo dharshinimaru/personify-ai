@@ -11,6 +11,7 @@
 import { dirname, extname } from "node:path";
 import { isUndo, objectsToWork } from "../engine/feedback.js";
 import type { WorkChange, WorkLabel, WorkRecord } from "../engine/behaviour/workTypes.js";
+import type { GitFile } from "./gitTurns.js";
 import { pathOf, type Episode, type SessionHistory } from "./episodes.js";
 import { rewrittenPath } from "./rewrites.js";
 
@@ -27,7 +28,13 @@ export function sizeOf(tool: string, input: Record<string, unknown>): { added: n
   return { added, removed, created: tool === "Write" ? 1 : 0 };
 }
 
-export function changeOf(actions: { name: string; input: unknown }[], cwd: string): WorkChange | undefined {
+/** What a past turn changed: its edit tool calls, plus what git shows it committed. */
+export const episodeChange = (e: Episode): WorkChange | undefined => {
+  const failed = new Set(e.failed ?? []);
+  return changeOf(e.actions.filter((a) => !failed.has(a.id)), e.cwd, e.gitFiles);
+};
+
+export function changeOf(actions: { name: string; input: unknown }[], cwd: string, gitFiles: GitFile[] = []): WorkChange | undefined {
   const files = new Set<string>();
   let added = 0;
   let removed = 0;
@@ -42,6 +49,14 @@ export function changeOf(actions: { name: string; input: unknown }[], cwd: strin
     added += s.added;
     removed += s.removed;
     if (s.created) created.add(path);
+  }
+  // Sizes from the edit calls where there were any; git's for the rest.
+  for (const g of gitFiles) {
+    if (files.has(g.path)) continue;
+    files.add(g.path);
+    added += g.added;
+    removed += g.removed;
+    if (g.created) created.add(g.path);
   }
   if (files.size === 0) return undefined;
   return { files: [...files].slice(0, MAX_FILES), added, removed, created: created.size };
@@ -74,8 +89,7 @@ export function workFromHistory(history: SessionHistory[]): WorkRecord[] {
   const seen = new Set<string>();
   for (const s of history) {
     for (const e of s.episodes) {
-      const failed = new Set(e.failed ?? []);
-      const change = changeOf(e.actions.filter((a) => !failed.has(a.id)), e.cwd);
+      const change = episodeChange(e);
       if (!change) continue;
       const label = labelEpisode(e, change.files);
       const id = `wk:${e.sessionId}:${e.start}`;

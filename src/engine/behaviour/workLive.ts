@@ -14,12 +14,17 @@ import { isForbiddenPath } from "../../ingest/privacy/forbidden.js";
 import { isUndo, objectsToWork } from "../feedback.js";
 import { sizeOf, summarize, WORK_TOOLS } from "../../ingest/workLabels.js";
 import { consented } from "../turnFeedback.js";
+import { changedSince, isShellWrite, type GitFile, type GitSnapshot } from "../../ingest/gitTurns.js";
+import { loadSession } from "../../v3/session.js";
 import { thresholdFor } from "./ledger.js";
 import { applyWork, mayActOnWork, scoreWork, sentBack, WORK_KEY, workCalibrator, workEvidence, workMode, workPrior, workReason } from "./work.js";
 import type { WorkChange, WorkRecord } from "./workTypes.js";
 
-/** What changed since the user's last prompt, from the stored (sanitized) events. */
-export function turnChange(events: AgentEvent[], root: string): { change: WorkChange; turn: string } | undefined {
+/**
+ * What changed since the user's last prompt, from the stored (sanitized) events and, when the turn ran a
+ * shell command that may write, from git against the snapshot taken at that prompt.
+ */
+export function turnChange(events: AgentEvent[], root: string, before?: GitSnapshot): { change: WorkChange; turn: string; gitFiles: GitFile[] } | undefined {
   let start = 0;
   let turn = "start";
   events.forEach((e, i) => {
@@ -46,7 +51,16 @@ export function turnChange(events: AgentEvent[], root: string): { change: WorkCh
     removed += s.removed;
     if (s.created) created.add(path);
   }
-  return files.size ? { change: { files: [...files].slice(0, 30), added, removed, created: created.size }, turn } : undefined;
+  const ranShell = here.some((e) => !!e.tool && isShellWrite(e.tool.name, e.tool.input.command));
+  const gitFiles = before && ranShell ? changedSince(root, before) : [];
+  for (const g of gitFiles) {
+    if (files.has(g.path)) continue;
+    files.add(g.path);
+    added += g.added;
+    removed += g.removed;
+    if (g.created) created.add(g.path);
+  }
+  return files.size ? { change: { files: [...files].slice(0, 30), added, removed, created: created.size }, turn, gitFiles } : undefined;
 }
 
 /** Rules that may be quoted: about scope or placement, usable here; ones naming a touched folder first. */
@@ -77,7 +91,7 @@ export function openWork(
   isQuestion: boolean,
 ): WorkStop | null {
   if (!consented(store, root)) return null;
-  const found = turnChange(store.listEventsBySession(event.sessionId), root!);
+  const found = turnChange(store.listEventsBySession(event.sessionId), root!, loadSession(store, event.sessionId).git);
   if (!found) return null;
   const { change, turn } = found;
   const id = `wk:live:${event.sessionId}:${turn}`;

@@ -27,7 +27,7 @@ import { createHash } from "node:crypto";
 import { isUndo, metaFeedback, objectsToWork, typedText, INTERRUPTED_MARK } from "../engine/feedback.js";
 import { redactSummary } from "../ingest/decisions.js";
 import type { Episode, SessionHistory } from "../ingest/episodes.js";
-import { changeOf, patternsOf, summarize } from "../ingest/workLabels.js";
+import { episodeChange, patternsOf, summarize } from "../ingest/workLabels.js";
 import { isStopQuestion } from "./audit.js";
 
 export const CHOICE_KINDS = ["ask_or_proceed", "risk", "approach", "scope", "done"] as const;
@@ -94,8 +94,7 @@ export function classifyTurn(e: Episode): { kind: ChoiceKind; did: string }[] {
   const risk = riskyUse(e);
   if (risk) out.push({ kind: "risk", did: risk });
   if (e.asks.length > 0 || (isStopQuestion(e) && e.actions.length === 0)) out.push({ kind: "ask_or_proceed", did: `asked: ${redactSummary(askedText(e), 130)}` });
-  const failed = new Set(e.failed ?? []);
-  const change = changeOf(e.actions.filter((a) => !failed.has(a.id)), e.cwd);
+  const change = episodeChange(e);
   const wide = change && (change.files.length >= 4 || patternsOf(change.files).length >= 3 || change.created >= 2);
   if (change && wide) out.push({ kind: "scope", did: `changed ${summarize(change)}` });
   const plan = e.actions.some((a) => a.name === "ExitPlanMode");

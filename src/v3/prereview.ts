@@ -23,7 +23,8 @@ import type { Store } from "../daemon/store.js";
 import { isReadOnlyBash } from "../engine/activity.js";
 import { turnChange } from "../engine/behaviour/workLive.js";
 import type { AgentEvent } from "../shared/schema.js";
-import { changeOf, labelEpisode } from "../ingest/workLabels.js";
+import type { GitSnapshot } from "../ingest/gitTurns.js";
+import { episodeChange, labelEpisode } from "../ingest/workLabels.js";
 import { pathOf, relPath, type Episode, type SessionHistory } from "../ingest/episodes.js";
 import { SOURCE_WEIGHT, type V3Record } from "./record.js";
 import { kindOfAction } from "./taxonomy.js";
@@ -103,10 +104,12 @@ const DOC = /\.(md|mdx|rst|adoc)$|(^|\/)(docs?|documentation)\//i;
 const TEST = /(^|\/)(tests?|__tests__|spec)\/|\.(test|spec)\.[a-z]+$/i;
 const EDIT_TOOLS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
 
-/** From the steps of one turn, in order. `todo` comes from the content, counted by the caller. */
-export function rawFrom(steps: Step[], todo: boolean, knownFolders: Set<string>): Raw {
+/** From the steps of one turn, in order. `todo` comes from the content, counted by the caller; `gitFiles` adds what no edit tool shows. */
+export function rawFrom(steps: Step[], todo: boolean, knownFolders: Set<string>, gitFiles: { path: string; added: number }[] = []): Raw {
   const edits = steps.filter((s) => EDIT_TOOLS.has(s.tool) && s.path);
   const files = new Set(edits.map((s) => s.path!));
+  const unseen = gitFiles.filter((g) => !files.has(g.path));
+  for (const g of unseen) files.add(g.path);
   const folders = new Set([...files].map((f) => dirname(f)));
   let lastEdit = -1;
   steps.forEach((s, i) => {
@@ -117,10 +120,10 @@ export function rawFrom(steps: Step[], todo: boolean, knownFolders: Set<string>)
   return {
     files: files.size,
     folders: folders.size,
-    chars: edits.reduce((n, s) => n + (s.chars ?? 0), 0),
+    chars: edits.reduce((n, s) => n + (s.chars ?? 0), 0) + unseen.reduce((n, g) => n + g.added, 0),
     rename: cmds.some((c) => /(^|[;&|]\s*)(git\s+mv|mv)\b/.test(c)) ? 1 : 0,
     noRun: edits.length > 0 && !steps.some((s, i) => i > lastEdit && /^(Bash|Shell)$/.test(s.tool) && s.command && !isReadOnlyBash(s.command)) ? 1 : 0,
-    uncommitted: edits.length > 0 && !cmds.some((c) => /\bgit\s+commit\b/.test(c)) ? 1 : 0,
+    uncommitted: files.size > 0 && !cmds.some((c) => /\bgit\s+commit\b/.test(c)) ? 1 : 0,
     todo: todo ? 1 : 0,
     newDep: steps.some((s) => kindOfAction({ tool: s.tool, ...(s.command ? { command: s.command } : {}), ...(s.path ? { path: s.path } : {}) }) === "dependency") ? 1 : 0,
     docsMissing: code.length >= 3 && ![...files].some((f) => DOC.test(f)) ? 1 : 0,
@@ -286,15 +289,14 @@ export function examplesFromHistory(history: SessionHistory[]): PreExample[] {
   const known = new Map<string, Set<string>>(); // repo → folders of earlier turns
   const ordered = history.flatMap((s) => s.episodes).sort((a, b) => a.start.localeCompare(b.start));
   for (const e of ordered) {
-    const failed = new Set(e.failed ?? []);
-    const change = changeOf(e.actions.filter((a) => !failed.has(a.id)), e.cwd);
+    const change = episodeChange(e);
     if (!change) continue;
     const id = `pr:${e.sessionId}:${e.start}`;
     if (seen.has(id)) continue;
     seen.add(id);
     const folders = known.get(e.repo) ?? new Set<string>();
     const { steps, todo } = stepsFromEpisode(e);
-    const raw = rawFrom(steps, todo, folders);
+    const raw = rawFrom(steps, todo, folders, e.gitFiles);
     for (const f of change.files) folders.add(dirname(f));
     known.set(e.repo, folders);
     const label = labelEpisode(e, change.files);
@@ -373,17 +375,18 @@ interface SessionLike {
   loops: number;
   todo?: boolean;
   allowed?: string[];
+  git?: GitSnapshot;
 }
 
 /** Decides, and records the prediction (labelled later by the user's next message). */
 export async function preReview(d: Deps, i: Input, st: SessionLike, send: boolean, arm: "on" | "off" = "on"): Promise<PreReviewResult> {
   const { event } = i;
   const root = i.info.root ?? event.cwd;
-  const found = turnChange(d.store.listEventsBySession(event.sessionId), root);
+  const found = turnChange(d.store.listEventsBySession(event.sessionId), root, st.git);
   if (!found) return { reasons: [] };
   const m = preModelFor(d.store);
   const steps = stepsFromEvents(d.store.listEventsBySession(event.sessionId), root);
-  const raw = rawFrom(steps, st.todo === true, knownFolders(d.store, event.repo));
+  const raw = rawFrom(steps, st.todo === true, knownFolders(d.store, event.repo), found.gitFiles);
   const p = pPush(m, raw);
   // What they asked for in so many words is never held against the work.
   const why = reasons(m, raw).filter((x) => !st.allowed?.includes(x.feature));

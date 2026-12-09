@@ -84,3 +84,8 @@ otherwise "not useful yet".
   and a "don't ..." later in an instruction no longer does. The patterns were written from the audited turns,
   so numbers on this history are not an out-of-sample test of them.
 - No threshold or verdict definition changed.
+
+**2026-12-08, second addendum: what counts as a turn that changed files (sections 2 and 3).**
+- Git now counts as well as edit tools, so shell changes are included (how, and what it misses:
+  [LABELS-AUDIT.md](LABELS-AUDIT.md)). The offline estimate went from 24/11 to 51/22 turns; its verdict is still
+  "not enough data". No threshold or verdict definition changed.
