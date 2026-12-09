@@ -26,6 +26,8 @@ export interface GitFile {
 
 export interface GitSnapshot {
   at: string;
+  /** The commit checked out then: it and everything before it is earlier work. */
+  head?: string;
   /** Uncommitted files at the time: a size and mtime stamp, and their line counts against HEAD. */
   dirty: Record<string, { stamp: string; added: number; removed: number }>;
 }
@@ -57,10 +59,10 @@ interface Commit {
 }
 
 /** Commits on any branch since `since`, by author date (a later rebase doesn't move old work into a turn). */
-function commitsSince(dir: string, since: number, timeout: number): Commit[] {
+function commitsSince(dir: string, since: number, timeout: number, before?: string): Commit[] {
   const prefix = git(dir, ["rev-parse", "--show-prefix"], timeout)?.trim();
   if (prefix === undefined) return [];
-  const out = git(dir, ["log", "--all", "--no-merges", "--no-renames", `--since=${new Date(since - 1000).toISOString()}`, "--format=%x01%aI", "--numstat", "--summary"], timeout) ?? "";
+  const out = git(dir, ["log", "--all", "--no-merges", "--no-renames", `--since=${new Date(since - 1000).toISOString()}`, "--format=%x01%aI", "--numstat", "--summary", ...(before ? [`^${before}`] : [])], timeout) ?? "";
   return out.split("\x01").slice(1).map((block) => {
     const [date = "", ...lines] = block.split("\n");
     const created = new Set(lines.flatMap((l) => /^ create mode \d+ (.*)$/.exec(l)?.[1] ?? []));
@@ -96,7 +98,8 @@ export function snapshot(dir: string, now: string): GitSnapshot | undefined {
     const n = lines.get(full);
     dirty[path] = { stamp: size.stamp, added: n ? n[0] * CHARS_PER_LINE : e.startsWith("??") ? size.size : 0, removed: n ? n[1] * CHARS_PER_LINE : 0 };
   }
-  return { at: now, dirty };
+  const head = git(dir, ["rev-parse", "--verify", "-q", "HEAD"], 800)?.trim();
+  return { at: now, ...(head ? { head } : {}), dirty };
 }
 
 function sizeAndTime(dir: string, path: string): { stamp: string; size: number } {
@@ -115,7 +118,7 @@ export function changedSince(dir: string, before: GitSnapshot): GitFile[] {
   const out = new Map<string, GitFile>();
   // A file that was already uncommitted and hasn't been touched is earlier work, even if committed now.
   const untouched = (p: string): boolean => before.dirty[p]?.stamp === sizeAndTime(dir, p).stamp;
-  for (const c of commitsSince(dir, Date.parse(before.at), 800)) {
+  for (const c of commitsSince(dir, Date.parse(before.at), 800, before.head)) {
     if (!within(c, Date.parse(before.at), Infinity)) continue;
     for (const f of c.files) if (!untouched(f.path)) out.set(f.path, f);
   }

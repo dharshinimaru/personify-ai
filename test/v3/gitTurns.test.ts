@@ -46,6 +46,11 @@ describe("changes read from git", () => {
     expect(changedSince(dir, before).map((f) => [f.path, f.created]).sort()).toEqual([["base.ts", false], ["committed.ts", true], ["new.ts", true]]);
   });
 
+  it("leaves out a commit made just before the prompt, in the same second", () => {
+    commit("just-before.ts");
+    expect(changedSince(dir, snapshot(dir, new Date().toISOString())!)).toEqual([]);
+  });
+
   it("credits a past turn with the commits its own commit commands made", () => {
     commit("shell.ts", "2026-02-01T10:00:30Z");
     commit("someone-else.ts", "2026-02-01T11:00:30Z");
