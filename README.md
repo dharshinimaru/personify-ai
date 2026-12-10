@@ -21,18 +21,20 @@ Each hook gets one of four outcomes:
 
 Also: on a new task it can ask up to three questions up front, in one message. On long runs it repeats the goal and your preferences to the agent. Before hand-off it predicts whether you'd send the work back, and (once that has earned your trust) returns it with a fix list, at most twice.
 
-When a session ends you get one notification. `personify log` lists every call, the doubtful ones first. `personify review` takes one keystroke each (y / n / Enter) and learns at once.
+`personify` is the home screen: today, and how far along each kind is. `personify log` says what it did or would have done and why, `personify why <number>` gives the full reason, and `personify review` deals quick cards (y / n / s) and learns at once. Telling your agent "do it anyway" lets a stopped action through once and counts as a correction. Once a day, in the evening, you get one line: how many calls, and how often it agreed with you.
 
-**Does it help?** Not yet shown. `personify dev experiment start` runs half your sessions with it only watching; `personify status` reports the difference once there are enough. The rule for reading it was written down first ([V3-EXPERIMENT.md](V3-EXPERIMENT.md)).
+Every kind of decision is **Learning** (guessing silently, nothing changes for your agent), **Ready** (proven, waiting for you), **On** (acts for you) or **Paused** (it drifted; back to asking you). `personify on <kind>` / `personify off <kind>`.
+
+**Does it help?** Not yet shown. `personify dev experiment start` runs half your sessions with it only watching; the home screen reports the difference once there are enough. The rule for reading it was written down first ([V3-EXPERIMENT.md](V3-EXPERIMENT.md)).
 
 ## How it works
 
 1. **Learn.** With your consent, it reads your past Claude Code sessions on your machine and finds the moments you approved, refused, corrected or answered an agent.
 2. **Watch.** Hooks in your agents let it guess silently. You still decide everything, and it keeps score.
 3. **Earn.** Each kind of decision becomes *ready* only when it has seen at least 50 of your answers, would have acted at least 20 times, was right on at least 90% of those, has 10 cases you decided live, and none of the last 10 were wrong. It also needs a calibration error under 0.05: "90% sure" has to mean right 9 times in 10.
-4. **Act.** You turn a ready one on with `personify auto on <type>` (add `--repo <name>` for one repo). Stop, correct or reverse something it did, and that type goes straight back to asking you. A type you turned on stays on if its calibration slips later; `personify status` warns you instead.
+4. **Act.** You turn a ready one on with `personify on <kind>` (for one repo: `personify auto on <type> --repo <name>`). Stop, correct or reverse something it did, and that type goes straight back to asking you. A type you turned on stays on if its calibration slips later; the home screen warns you instead.
 
-`personify status` also shows your **rework rate**: the share of agent turns that changed files which you then edited or reverted, this week against the four weeks before.
+The home screen also shows your **rework rate**: the share of agent turns that changed files which you then edited or reverted, this week against the four weeks before.
 
 It also notices when you change a file right after the agent edited it. It keeps the path and a count, never the content. The same kind of rewrite three times becomes a proposed rule. (Formatters that rewrite files can look the same.)
 
@@ -85,7 +87,7 @@ At setup it reads the permission lists you already gave Claude Code, Cursor and 
    export PATH="$HOME/.npm-global/bin:$PATH"
    ```
 
-3. **Set it up.** Five steps: check your setup, choose what it learns from, see what it learned, set your red lines, connect. Nothing is read before you choose, and nothing is changed before you say yes.
+3. **Set it up.** Three steps: learn from your past sessions, red lines, connect your agents. Enter takes the recommended answer. Nothing is read before you answer, and no agent setting is changed before you say yes.
 
    ```bash
    personify init
@@ -93,22 +95,22 @@ At setup it reads the permission lists you already gave Claude Code, Cursor and 
 
    `personify init --yes` takes the recommended choices without asking: every repo with history, the default red lines, and every agent it finds. It still prints what it reads and what it did, and on macOS it starts itself at login (`--no-login-item` skips that).
 
-4. **Let it earn your trust.** It starts by watching and acts on nothing. Check its progress anytime.
+4. **Let it earn your trust.** It starts by only learning and acts on nothing. See its progress anytime.
 
    ```bash
-   personify status
+   personify
    ```
 
 ## What to expect
 
-It watches before it helps. That wait is the point: it only acts once it has proven it decides like you.
+It learns before it helps. That wait is the point: it only acts once it has proven it decides like you.
 
 | When | What happens |
 | --- | --- |
 | **Today: set up** | A few minutes, plus the one-time 4 GB model download. You pick which repos it may learn from, and it reads your Claude Code history. |
-| **Next few sessions: it watches** | You answer prompts as usual. It guesses each one silently and keeps score. `personify status` shows how close it is. |
+| **Next few sessions: it learns** | You answer prompts as usual. It guesses each one silently and keeps score. `personify` shows how close it is. |
 | **When it's proven: you get a notification** | With Claude Code history, as few as 10 live prompts. Without, about 50. It needs 90%+ accuracy and no recent misses. |
-| **You decide: turn it on** | Run `personify auto on ask_or_proceed`. It answers routine prompts for you, and tells you the first time it does. Correct it once and it goes back to watching. |
+| **You decide: turn it on** | Run `personify on prompts`. It answers routine prompts for you, and tells you the first time it does. Correct it once and it goes back to learning. |
 
 Permission prompts are scored and answered in Claude Code, Cursor and Codex. Each agent earns its own trust: turning a kind on for one never turns it on for another (`personify auto on <type> --agent cursor`).
 
@@ -136,17 +138,17 @@ When Personify is unsure, it asks. When its daemon or model is down, hooks step 
 
 | Command | What it does |
 | --- | --- |
-| `personify init` | Set up, or re-run setup |
-| `personify status` | Whether it helps, how close each thing is to ready, what's connected, what it learned |
-| `personify log` | Every call made for you in a session (`--session last` or an id) |
+| `personify` | Home: today, and how far along each kind is (`personify status` shows every kind) |
+| `personify init` | Set up, or re-run setup (`--yes` takes the recommended choices) |
+| `personify log` | What it did or would have done, and why |
 | `personify review` | Say where it was right or wrong; the same correction three times becomes a rule you can confirm |
+| `personify why <number>` | The full reason for one call |
+| `personify on <kind>` / `off <kind>` | Let it act for one kind, or stop (`all` works) |
 | `personify redlines` | View and change red lines |
-| `personify auto` | What is ready; `auto on <type>` / `auto off <type>` (`auto on kind:testing` for a decision kind; `auto off` alone turns everything off) |
 | `personify pause --repo <path>` | Ignore one repo |
-| `personify forget` | Delete one rule, one repo's data (`--repo <name>`), or everything (`--all`) |
-| `personify disconnect` | Remove hooks and stop the daemon (keeps your data) |
+| `personify disconnect` | Disconnect your agents (keeps your data) |
 
-Everything else is under `personify dev`: `eval` (accuracy per decision kind and the pre-review estimate), `experiment`, `latency`, `quiz`, `replay`, `import-reviews`, `mcp`, `model`, `rules`, `trust`, `inbox`, `report`, `away`, `audit`, `name`.
+Everything else is under `personify dev`: `status --details` (the numbers underneath), `rules`, `forget`, `auto`, `eval`, `experiment`, `latency`, `quiz`, `replay`, `import-reviews`, `mcp`, `agent-tool`, `model`, `trust`, `inbox`, `report`, `away`, `audit`, `name`. The old names still work without `dev`.
 
 ## Let your agent ask first
 
