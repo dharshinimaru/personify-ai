@@ -10,7 +10,7 @@ import { experimentResult, headline, startExperiment } from "../../src/v3/experi
 import { callsOf, headlineFor, logLines, summaryDir } from "../../src/v3/log.js";
 import { toRecord, type Raw } from "../../src/v3/prereview.js";
 import type { V3Record } from "../../src/v3/record.js";
-import { reviewSession } from "../../src/v3/review.js";
+import { reviewSession } from "../../src/ui/review.js";
 import { modeKey } from "../../src/v3/trust.js";
 import { earnKind } from "./earn.js";
 import { fakeAgent, workday } from "./fakeAgent.js";
@@ -101,7 +101,7 @@ describe("v3 end to end", () => {
     expect(calls.some((c) => c.outcome === "hold")).toBe(true);
     const text = logLines(store, "on-1").join("\n");
     expect(text.split("\n")[0]).toBe(headlineFor(calls));
-    expect(text).toContain("Worth a look");
+    expect(text).toContain("personify why <number>");
     // No per-session summary notification: the daily digest replaced it (test/ui/notify.test.ts).
     expect(notes.filter((n) => n.includes("worth a look"))).toHaveLength(0);
     expect(readFileSync(join(summaryDir(dir), "on-1.txt"), "utf8")).toContain("While you were away");
@@ -114,16 +114,16 @@ describe("v3 end to end", () => {
     const reviewed = store.listV3({ source: "review", sessionId: "on-1" });
     expect(reviewed.map((r) => r.verdict).sort()).toEqual(["right", "wrong"]);
     expect(reviewed.every((r) => r.weight === 3)).toBe(true);
-    expect(io.out.join("\n")).toContain("it now expects you to want a check");
+    expect(io.out.join("\n")).toMatch(/Saved\. [A-Z][^:]+: /);
   });
 
   it("the same correction three times becomes a rule only when confirmed", async () => {
     for (let i = 0; i < 3; i++) {
       store.upsertV3({ id: `c${i}`, kind: "git", repo: "app", sessionId: "r", ts: at(i), context: "ran: git commit", features: {}, options: ["proceed", "check"], source: "live", weight: 2, event: "pre_tool", outcome: "proceed", confidence: 0.6, worth: true });
     }
-    const io = scriptedPrompter(["n", "3", "n", "3", "n", "3", "y"]);
+    const io = scriptedPrompter(["n", "2", "n", "2", "n", "2", "y"]);
     await reviewSession(store, io, "r");
-    expect(store.listRules({ activeOnly: true })).toMatchObject([{ text: "Ask before deciding on git hygiene.", confirmedByUser: true, scope: { kind: "repo", repo: "app" } }]);
+    expect(store.listRules({ activeOnly: true })).toMatchObject([{ text: "Ask before deciding on git.", confirmedByUser: true, scope: { kind: "repo", repo: "app" } }]);
   });
 
   it("off: computes and logs everything, says nothing except red-line holds", async () => {

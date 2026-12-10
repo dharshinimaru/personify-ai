@@ -1,10 +1,12 @@
-/** `personify log`, `personify review`, `personify dev experiment` and `personify dev latency`. */
+/** `personify log`, `personify why`, `personify review`, `personify dev experiment` and `personify dev latency`. */
 import { existsSync } from "node:fs";
 import { openSnapshotStore, openStore } from "../daemon/store.js";
 import { experimentLines, experimentResult, startExperiment, stopExperiment } from "../v3/experiment.js";
 import { percentile } from "../v3/latency.js";
 import { lastSession, logLines } from "../v3/log.js";
-import { reviewSession } from "../v3/review.js";
+import { reviewSession } from "../ui/review.js";
+import { callsSince } from "../ui/actions.js";
+import { findNumbered, listLines, whyLines } from "../ui/log.js";
 import type { CliEnv } from "./env.js";
 import type { Prompter } from "./io.js";
 
@@ -20,24 +22,46 @@ function sessionArg(args: string[]): string | undefined | null {
   return v && !v.startsWith("--") && args.length === 2 ? v : null;
 }
 
-export function logCommand(args: string[], env: CliEnv): Out {
-  const want = sessionArg(args);
-  if (want === null) return { lines: ["usage: personify log [--session last|<id>]"], code: 1 };
+const LOG_DAYS = 7;
+const LOG_USAGE = "usage: personify log [--all] [--session last|<id>]";
+
+export function logCommand(args: string[], env: CliEnv, now: Date = new Date()): Out {
+  const all = args.includes("--all");
+  const want = sessionArg(args.filter((a) => a !== "--all"));
+  if (want === null) return { lines: [LOG_USAGE], code: 1 };
+  if (!existsSync(env.dbPath)) return NOTHING;
+  const store = openStore(env.dbPath);
+  try {
+    if (want) {
+      const id = want === "last" ? lastSession(store) : want;
+      return { lines: id ? logLines(store, id, { now, all }) : ["No calls recorded yet."], code: 0 };
+    }
+    const calls = callsSince(store, new Date(now.getTime() - LOG_DAYS * 86_400_000));
+    if (!calls.length) return { lines: [`Nothing in the last ${LOG_DAYS} days. Calls appear here after your next agent session.`], code: 0 };
+    return { lines: [`Last ${LOG_DAYS} days`, "", ...listLines(store, calls, { now, all })], code: 0 };
+  } finally {
+    store.close();
+  }
+}
+
+export function whyCommand(args: string[], env: CliEnv, now: Date = new Date()): Out {
+  const n = Number(args[0]?.replace(/^#/, ""));
+  if (args.length !== 1 || !Number.isInteger(n) || n < 1) return { lines: ["Say which one: personify why <number>   (numbers are in: personify log)"], code: 1 };
   if (!existsSync(env.dbPath)) return NOTHING;
   const store = openSnapshotStore(env.dbPath);
   try {
-    const id = !want || want === "last" ? lastSession(store) : want;
-    if (!id) return { lines: ["No calls recorded yet. They appear after your next agent session."], code: 0 };
-    return { lines: logLines(store, id), code: 0 };
+    const r = findNumbered(store, n);
+    return r ? { lines: whyLines(store, r, now), code: 0 } : { lines: [`There is no #${n}. See the numbers with: personify log`], code: 1 };
   } finally {
     store.close();
   }
 }
 
 export async function reviewCommand(args: string[], env: CliEnv, io: Prompter): Promise<number> {
-  const want = sessionArg(args);
+  const only = args.length === 1 && /^#?\d+$/.test(args[0]!) ? Number(args[0]!.replace("#", "")) : undefined;
+  const want = only !== undefined ? undefined : sessionArg(args);
   if (want === null) {
-    io.print("usage: personify review [--session last|<id>]");
+    io.print("usage: personify review [<number>] [--session last|<id>]");
     return 1;
   }
   if (!existsSync(env.dbPath)) {
@@ -46,7 +70,7 @@ export async function reviewCommand(args: string[], env: CliEnv, io: Prompter): 
   }
   const store = openStore(env.dbPath);
   try {
-    await reviewSession(store, io, want);
+    await reviewSession(store, io, { ...(want ? { sessionId: want } : {}), ...(only !== undefined ? { only } : {}), dir: env.personifyDir });
     return 0;
   } finally {
     store.close();

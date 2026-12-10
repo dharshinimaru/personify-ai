@@ -84,6 +84,23 @@ export const HABIT: Record<DecisionKind, string> = {
   done: "does not call this finished yet",
 };
 
+/** The same, said to the user: "you usually ...". */
+export const HABIT_YOU: Record<DecisionKind, string> = {
+  ask_or_proceed: "want to be asked before going ahead",
+  scope: "keep changes small and to the task",
+  approach: "want a say before a different approach",
+  risk: "want to be asked before a risky step",
+  dependency: "avoid adding or changing dependencies",
+  testing: "want a say in what gets tested or run",
+  docs: "want a say before docs change",
+  error_handling: "want a say in how failures are handled",
+  naming: "keep the existing names",
+  file_placement: "want a say in where new files go",
+  git: "want to be asked before git changes like this",
+  check_in: "want a check-in before this goes further",
+  done: "don't call work like this finished",
+};
+
 /** The one sentence shown wherever something is still Learning. */
 export const LEARNING_LINE = "It guesses silently and checks itself against what you do. Nothing changes for your agent.";
 

@@ -32,7 +32,7 @@ export function day(store: Store): void {
     call({ id: "v3:steer1", ts: at(14, 9), context: "edited: src/a.ts", outcome: "steer", reason: "would have steered: pushed back on 7 of 8", shadow: true, pCheck: 0.87, confidence: 0.87, choice: "proceed", worth: true }),
     call({ id: "v3:steer2", ts: at(14, 12), context: "edited: src/b.ts", outcome: "steer", reason: "would have steered: pushed back on 7 of 8", shadow: true, pCheck: 0.84, confidence: 0.84, choice: "check", worth: true }),
     call({ id: "v3:fine", ts: at(14, 15), context: "wrote: src/c.ts" }),
-    call({ id: "v3:back", kind: "done", ts: at(14, 20), event: "stop", context: "stopped the agent from finishing", outcome: "pre_review", reason: "sent back, you'd likely reject this: never ran it", pCheck: 0.91, confidence: 0.91, worth: true }),
+    call({ id: "v3:back", kind: "done", ts: at(14, 20), event: "stop", context: "stopped the agent from finishing", outcome: "pre_review", reason: "sent back, you'd likely reject this: no end-to-end run", pCheck: 0.91, confidence: 0.91, worth: true }),
   ];
   for (const c of calls) store.upsertV3(c);
 }

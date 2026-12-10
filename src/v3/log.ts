@@ -8,7 +8,7 @@ import { join } from "node:path";
 import type { Store } from "../daemon/store.js";
 import type { V3Record } from "./record.js";
 import { loadSession } from "./session.js";
-import { KIND_LABEL } from "./taxonomy.js";
+import { listLines } from "../ui/log.js";
 
 /** Calls made for the user in one session (history and quiz rows are not calls). */
 export const callsOf = (store: Pick<Store, "listV3">, sessionId: string): V3Record[] => store.listV3({ sessionId }).filter((r) => r.outcome !== undefined);
@@ -34,26 +34,13 @@ export const headlineFor = (calls: V3Record[]): string => {
   return `While you were away: ${calls.length} call${calls.length === 1 ? "" : "s"}, ${k} worth a look.`;
 };
 
-const OUTCOME: Record<string, string> = { proceed: "proceed", steer: "steer", ask: "ask", hold: "hold", pre_review: "pre-review" };
-
-export function callLine(r: V3Record): string {
-  const sure = r.confidence === undefined ? "  --" : `${String(Math.round(r.confidence * 100)).padStart(3)}%`;
-  const shadow = r.shadow ? " (watched only)" : "";
-  const verdict = r.verdict ? ` [you: ${r.verdict}]` : "";
-  return `  ${(OUTCOME[r.outcome ?? ""] ?? "").padEnd(10)} ${sure}  ${KIND_LABEL[r.kind]}: ${r.context}\n               ${r.reason ?? ""}${shadow}${verdict}`;
-}
-
-export function logLines(store: Pick<Store, "listV3" | "getKv">, sessionId: string): string[] {
+export function logLines(store: Pick<Store, "listV3" | "getKv" | "setKv" | "upsertV3">, sessionId: string, opts: { now?: Date; all?: boolean } = {}): string[] {
   const calls = callsOf(store, sessionId);
   if (calls.length === 0) return ["No calls recorded for that session."];
-  const { worth, rest } = ordered(calls);
   const routine = loadSession(store, sessionId).routine;
   const repo = calls.find((c) => c.repo)?.repo;
-  const lines = [headlineFor(calls), `Session ${sessionId}${repo ? ` in ${repo}` : ""}`];
-  if (worth.length) lines.push("", "Worth a look", ...worth.map(callLine));
-  if (rest.length) lines.push("", "Everything else", ...rest.map(callLine));
+  const lines = [headlineFor(calls), `Session ${sessionId}${repo ? ` in ${repo}` : ""}`, "", ...listLines(store, calls, opts)];
   if (routine) lines.push("", `  Plus ${routine} read or search step${routine === 1 ? "" : "s"} that needed no call.`);
-  lines.push("", "Tell it where it was wrong: personify review");
   return lines;
 }
 

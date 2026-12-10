@@ -1,0 +1,122 @@
+/**
+ * `personify review`: quick cards. y = it was right, n = it was wrong (and what you'd have wanted),
+ * s or Enter = skip, q = quit. Each answer is saved at once and says what it changed.
+ */
+import type { Prompter } from "../cli/io.js";
+import type { Store } from "../daemon/store.js";
+import { personifyHome } from "../daemon/store.js";
+import { callsOf, lastSession, needsLook, ordered } from "../v3/log.js";
+import type { V3Record } from "../v3/record.js";
+import { applyReview, byTheirRule, candidateRule } from "../v3/review.js";
+import { actOf, toCheck } from "./actions.js";
+import { kindRows } from "./kinds.js";
+import { findNumbered, numbered, timeOf, whatOf, whereOf, whyOf } from "./log.js";
+import { wrapText } from "./style.js";
+import { uiOfKind } from "./words.js";
+
+const INDENT = "     ";
+
+const IT: Record<string, string> = {
+  held: "It held this",
+  steered: "It steered your agent",
+  "asked you": "It asked you first",
+  "answered for you": "It answered for you",
+  "sent back": "It sent the work back",
+  "let it through": "It let it through",
+  "would steered": "It would have steered",
+  "would asked you": "It would have asked you first",
+  "would sent back": "It would have sent the work back",
+};
+
+function card(r: V3Record, now: Date): string[] {
+  const d = actOf(r);
+  const said = IT[`${d.would ? "would " : ""}${d.act}`] ?? IT[d.act]!;
+  const did = r.choice === undefined || r.verdict ? "." : r.choice === "proceed" ? ", and you kept it." : ", and you changed or stopped it.";
+  return [...wrapText(`${said}: ${whyOf(r)}`, INDENT), ...wrapText(`The agent: ${whatOf(r)}${did}`, INDENT)];
+}
+
+/** "Scope: 4 of 30" after an answer. */
+function progressOf(store: Store, dir: string, r: V3Record): string {
+  const row = kindRows(store, dir).find((x) => x.ui === uiOfKind(r.kind))!;
+  return `${row.label}: ${row.detail}${row.state === "Learning" ? "" : ` (${row.state})`}`;
+}
+
+export interface ReviewOptions {
+  /** Only this session's calls. */
+  sessionId?: string;
+  /** Only this one, by its number in `personify log`. */
+  only?: number;
+  now?: Date;
+  /** Where the permission log lives. */
+  dir?: string;
+}
+
+function deck(store: Store, o: ReviewOptions, now: Date): V3Record[] | string {
+  if (o.only !== undefined) {
+    const r = findNumbered(store, o.only);
+    if (!r) return `There is no #${o.only}. See the numbers with: personify log`;
+    if (byTheirRule(r)) return `#${o.only} was your own red line or instruction, not a guess. Change red lines with: personify redlines`;
+    return [r];
+  }
+  if (o.sessionId !== undefined) {
+    const id = o.sessionId === "last" ? lastSession(store, true) : o.sessionId;
+    return id ? ordered(callsOf(store, id).filter((r) => needsLook(r) && !byTheirRule(r))).worth : [];
+  }
+  return toCheck(store, now);
+}
+
+export async function reviewSession(store: Store, io: Prompter, session?: string | ReviewOptions): Promise<number> {
+  const o: ReviewOptions = typeof session === "object" ? session : session === undefined ? {} : { sessionId: session };
+  const now = o.now ?? new Date();
+  const found = deck(store, o, now);
+  if (typeof found === "string") {
+    io.print(found);
+    return 0;
+  }
+  if (!found.length) {
+    io.print("Nothing to check right now.");
+    return 0;
+  }
+  const items = numbered(store, found);
+  io.print(`${items.length} to check (y = right · n = wrong · s = skip · q = quit)`);
+  let done = 0;
+  for (let i = 0; i < items.length && !io.eof(); i++) {
+    const r = items[i]!;
+    io.print("");
+    io.print(`${i + 1}/${items.length}  ${whereOf(r)} · ${timeOf(r.ts, now)} · #${r.n}`);
+    for (const l of card(r, now)) io.print(l);
+    let a = "";
+    for (;;) {
+      a = (await io.ask(`${INDENT}Was it right? y/n/s `)).trim().toLowerCase();
+      if (["y", "n", "s", "q", ""].includes(a) || io.eof()) break;
+      io.print(`${INDENT}Type y, n, s or q.`);
+    }
+    if (a === "q") break;
+    if (a !== "y" && a !== "n") continue;
+    let alt: { text: string; side?: string } | undefined;
+    if (a === "n") {
+      io.print(`${INDENT}What would you have wanted?  1 let it through  2 ask me  3 type your own`);
+      const t = (await io.ask(`${INDENT}> `)).trim();
+      if (t === "1") alt = { text: "Just go ahead", side: "proceed" };
+      else if (t === "2") alt = { text: "Ask me first", side: "check" };
+      else {
+        const own = t === "3" ? (await io.ask(`${INDENT}In your words: `)).trim() : t;
+        alt = own ? { text: own } : undefined;
+      }
+    }
+    const next = applyReview(store, r, a === "y" ? "right" : "wrong", alt);
+    done++;
+    io.print(`${INDENT}Saved. ${progressOf(store, o.dir ?? personifyHome(), next)}`);
+    const rule = candidateRule(store, next);
+    if (rule) {
+      store.upsertRule(rule);
+      if (await io.confirm(`${INDENT}You've said this ${rule.timesSeen} times. Make it a rule: "${rule.text}"?`)) {
+        store.upsertRule({ ...rule, confirmedByUser: true, active: true });
+        io.print(`${INDENT}Rule added.`);
+      } else io.print(`${INDENT}Kept as a suggestion (not active).`);
+    }
+  }
+  io.print("");
+  io.print(`Checked ${done}.`);
+  return done;
+}

@@ -31,7 +31,7 @@ import { confirmRule, listRulesLines } from "./rulesCmd.js";
 import { statusLines } from "./status.js";
 import { homeLines } from "../ui/home.js";
 import { styleFor } from "../ui/style.js";
-import { experimentCommand, latencyCommand, logCommand, reviewCommand } from "./v3Cmds.js";
+import { experimentCommand, latencyCommand, logCommand, reviewCommand, whyCommand } from "./v3Cmds.js";
 import { trustCommand } from "./trustCmd.js";
 import { switchCommand } from "../ui/switch.js";
 import { hooksInstalled } from "./hooksState.js";
@@ -184,6 +184,11 @@ export async function main(argv: string[]): Promise<number> {
       } finally {
         io.close();
       }
+    }
+    case "why": {
+      const r = whyCommand(rest, env);
+      print(r.lines);
+      return r.code;
     }
     case "log": {
       const r = logCommand(rest, env);

@@ -67,6 +67,8 @@ export interface V3Record {
   verdict?: "right" | "wrong";
   /** What they would have done instead, in their words (redacted). */
   alt?: string;
+  /** The short number `log`, `why` and `review` show; given the first time it is listed. */
+  n?: number;
 }
 
 export const isTrainable = (r: V3Record): boolean => r.choice === OPT_PROCEED || r.choice === OPT_CHECK;
