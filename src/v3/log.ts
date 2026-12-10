@@ -1,11 +1,10 @@
 /**
  * `personify log`: every call made for you in a session. What the agent was about to do (redacted), what
  * Personify did, how sure it was, and why. The ones worth a look are on top. The same text is written to
- * a file in the data folder when the session ends, with one desktop notification carrying the headline.
+ * a file in the data folder when the session ends.
  */
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Notifier } from "../daemon/escalate.js";
 import type { Store } from "../daemon/store.js";
 import type { V3Record } from "./record.js";
 import { loadSession } from "./session.js";
@@ -63,8 +62,8 @@ const safe = (id: string): string => id.replace(/[^A-Za-z0-9._-]/g, "_").slice(0
 
 export const summaryFile = (dir: string, sessionId: string): string => join(summaryDir(dir), `${safe(sessionId)}.txt`);
 
-/** At session end: the file, and one notification with the headline. Once per session. Never throws. */
-export function endSession(store: Store, dir: string, sessionId: string, notifier: Notifier): string | undefined {
+/** At session end: the file. Never throws. */
+export function endSession(store: Store, dir: string, sessionId: string): string | undefined {
   try {
     const calls = callsOf(store, sessionId);
     // A session where nothing was ever decided (opened and closed) says nothing.
@@ -72,11 +71,6 @@ export function endSession(store: Store, dir: string, sessionId: string, notifie
     mkdirSync(summaryDir(dir), { recursive: true, mode: 0o700 });
     const file = summaryFile(dir, sessionId);
     writeFileSync(file, `${logLines(store, sessionId).join("\n")}\n`, { mode: 0o600 });
-    const sent = `v3:notified:${sessionId}`;
-    if (!store.getKv(sent) && store.getSettings()?.escalation.desktop !== false) {
-      store.setKv(sent, "1");
-      void notifier.desktop("personify", `${headlineFor(calls)} Run: personify log`).catch(() => undefined);
-    }
     return file;
   } catch {
     return undefined;

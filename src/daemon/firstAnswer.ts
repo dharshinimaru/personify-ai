@@ -31,7 +31,7 @@ export function noteAnswered(store: Pick<Store, "getKv" | "setKv">, now: number 
 export function firstAnswerNotice(what: string, approved: number, n: number): string {
   const command = what.replace(/^Bash: /, "").replace(": ", " ");
   const why = n > 0 ? ` (you approved this ${approved} of ${n} times)` : "";
-  return cleanQuestion(`Personify answered ${command} for you${why}. Undo with personify auto off.`);
+  return cleanQuestion(`Personify answered ${command} for you${why}. Turn it off: personify off prompts.`);
 }
 
 /** Best-effort and detached: never delays the answer and never throws. */

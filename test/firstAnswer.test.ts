@@ -9,8 +9,8 @@ describe("notifications", () => {
   });
 
   it("first answer: what it answered, why, and how to undo", () => {
-    expect(firstAnswerNotice("Bash: npm test", 12, 12)).toBe("Personify answered npm test for you (you approved this 12 of 12 times). Undo with personify auto off.");
-    expect(firstAnswerNotice("Edit: src/a.ts", 0, 0)).toBe("Personify answered Edit src/a.ts for you. Undo with personify auto off.");
+    expect(firstAnswerNotice("Bash: npm test", 12, 12)).toBe("Personify answered npm test for you (you approved this 12 of 12 times). Turn it off: personify off prompts.");
+    expect(firstAnswerNotice("Edit: src/a.ts", 0, 0)).toBe("Personify answered Edit src/a.ts for you. Turn it off: personify off prompts.");
   });
 
   it("counts an answer as soon as it is given, and forgets it after a week", () => {

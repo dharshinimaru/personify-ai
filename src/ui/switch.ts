@@ -25,7 +25,7 @@ const usage = (sub: "on" | "off"): Out => ({ lines: [`Say which kind: personify 
 const notReady = (r: Row): string =>
   r.locked
     ? `${r.label} is always your call, so it can't be turned on.`
-    : `${r.label} isn't ready yet: ${r.detail}. It keeps learning. See where it stands: personify status`;
+    : `${r.label} isn't ready yet: ${r.detail}. It keeps learning: nothing changes for your agent. See: personify status`;
 
 /** What it will do now, one line. */
 const WILL: Partial<Record<UiKind, string>> = {

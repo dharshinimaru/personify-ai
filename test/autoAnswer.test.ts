@@ -316,14 +316,14 @@ describe("daemon: auto path", () => {
     setMode(store, "ask_or_proceed", "auto");
     onPermissionRecord(rec({ live: true, auto: true, outcome: "undone" }), d, store, notifier);
     expect(modeOf(store, "ask_or_proceed")).toBe("shadow");
-    expect(notes[0]).toMatch(/Stopped answering routine commands/);
+    expect(notes[0]).toMatch(/^Permission prompts paused: .*back to asking you\.$/);
 
     for (const r of history(60, 25, "file_placement")) appendRecord(d, r);
     const last = rec({ type: "file_placement" });
     appendRecord(d, last);
     onPermissionRecord(last, d, store, notifier);
     onPermissionRecord(last, d, store, notifier);
-    expect(notes.filter((n) => /personify auto on file_placement/.test(n))).toHaveLength(1);
+    expect(notes.filter((n) => /^Permission prompts is ready: right \d+ of \d+\. Turn on: personify on prompts$/.test(n))).toHaveLength(1);
     store.close();
   });
 });

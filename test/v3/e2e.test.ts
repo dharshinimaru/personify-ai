@@ -102,8 +102,8 @@ describe("v3 end to end", () => {
     const text = logLines(store, "on-1").join("\n");
     expect(text.split("\n")[0]).toBe(headlineFor(calls));
     expect(text).toContain("Worth a look");
-    // One summary notification (the red-line hold sends its own "your input is needed").
-    expect(notes.filter((n) => n.includes("worth a look"))).toHaveLength(1);
+    // No per-session summary notification: the daily digest replaced it (test/ui/notify.test.ts).
+    expect(notes.filter((n) => n.includes("worth a look"))).toHaveLength(0);
     expect(readFileSync(join(summaryDir(dir), "on-1.txt"), "utf8")).toContain("While you were away");
     // Never code or the prompt.
     expect(JSON.stringify(store.listV3({ sessionId: "on-1" }))).not.toMatch(/input validation|export const|handle errors/);

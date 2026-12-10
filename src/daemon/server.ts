@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { DEFAULT_PORT, type EventRequest, type EventResponse, type HealthResponse } from "../shared/api.js";
 import type { AgentEvent, AgentName, DecisionType, HookAction } from "../shared/schema.js";
-import { AGENT_NAMES, canonicalPermission, permissionModeKey } from "./agents.js";
+import { canonicalPermission, permissionModeKey } from "./agents.js";
 import { openStore, personifyHome, type Store } from "./store.js";
 import { isOptedOut } from "./optOut.js";
 import { normalizeClaudeCode } from "./normalize/claudeCode.js";
@@ -20,7 +20,7 @@ import { normalize as normalizeCursor } from "./normalize/cursor.js";
 import { format as formatCursor } from "./format/cursor.js";
 import { acquirePidfile, removePidfile } from "./lifecycle.js";
 import { defaultNotifier, escalate, type Notifier } from "./escalate.js";
-import { clearOffer, modeOf, neverAutoReason, permissionType, readRecords, READY_TITLE, readyNotice, setMode, takeNewOffers, TYPE_LABEL, type PermissionRecord } from "./autoAnswer.js";
+import { clearOffer, modeOf, neverAutoReason, permissionType, readRecords, setMode, takeNewOffers, type PermissionRecord } from "./autoAnswer.js";
 import { awaySince, holdWhileAway, noteUser, type Stretch } from "./away.js";
 import { awaySummary, isEmpty, oneLine, renderAway } from "./awayReport.js";
 import { userName } from "../engine/localLlm.js";
@@ -30,6 +30,7 @@ import { noteAnswered, notifyFirstAnswer } from "./firstAnswer.js";
 import { repoFromCwd } from "../engine/repoScope.js";
 import { armFor } from "../v3/experiment.js";
 import { endSession } from "../v3/log.js";
+import { announceKinds, dailyDigest } from "../ui/notify.js";
 import { logAnswered } from "../v3/consult.js";
 import { markPaused } from "../ui/paused.js";
 import { buildReinjectContext } from "./contextKeeper.js";
@@ -78,6 +79,8 @@ export interface HandleDeps {
   dogfood?: Dogfood | null;
   /** Where `paused-repos.json` lives. Defaults to the personify home. */
   optOutDir?: string;
+  /** The clock the daily digest goes by. */
+  now?: () => Date;
 }
 
 class BodyTooLargeError extends Error {}
@@ -263,9 +266,22 @@ async function otherAgentPermission(raw: AgentEvent, req: EventRequest, action: 
   return null;
 }
 
-/** The session's log, written to the data folder, with one notification. */
+/**
+ * At session end: the session's log is written to the data folder, and the daily digest goes out if it is
+ * evening. Then, and after your messages, a kind that became ready or paused is announced once.
+ */
 function sessionEnded(event: AgentEvent, store: Store | undefined, deps: HandleDeps): void {
-  if (store && event.kind === "session_end") endSession(store, deps.optOutDir ?? personifyHome(), event.sessionId, deps.notifier ?? defaultNotifier);
+  if (!store || (event.kind !== "session_end" && event.kind !== "prompt_submit")) return;
+  const dir = deps.optOutDir ?? personifyHome();
+  const notifier = deps.notifier ?? defaultNotifier;
+  if (event.kind === "session_end") {
+    endSession(store, dir, event.sessionId);
+    dailyDigest(store, notifier, deps.now?.() ?? new Date());
+    announceKinds(store, deps.dogfood?.logDir ?? dir, notifier);
+  } else {
+    // Off the hook's path: it never waits for this.
+    setImmediate(() => announceKinds(store, deps.dogfood?.logDir ?? dir, notifier));
+  }
 }
 
 const NOTIFIED = "away_notified_for";
@@ -389,9 +405,7 @@ export async function handleEvent(
 export function onPermissionRecord(rec: PermissionRecord, dir: string | null, store: Store, notifier: Notifier, log?: (m: string) => void): void {
   try {
     if (!dir) return;
-    const desktop = store.getSettings(LOCAL_USER)?.escalation.desktop !== false;
     const agent = rec.agent ?? "claude_code";
-    const label = `${TYPE_LABEL[rec.type] ?? rec.type}${agent === "claude_code" ? "" : ` in ${AGENT_NAMES[agent]}`}`;
     if (rec.auto && rec.outcome !== "accepted") {
       const name = permissionModeKey(agent, rec.type);
       const repos = store.listBehaviourModes().filter((m) => m.name === name && m.mode === "auto");
@@ -401,7 +415,7 @@ export function onPermissionRecord(rec: PermissionRecord, dir: string | null, st
         clearOffer(dir, rec.type, agent);
         markPaused(store, "prompts", "you stopped or corrected an answer it gave for you");
         log?.(`auto paused type=${rec.type}`);
-        if (desktop) void notifier.desktop("personify", `Stopped answering ${label} for you after you undid one. It will ask again once it earns it back.`).catch(() => undefined);
+        announceKinds(store, dir, notifier);
       }
       return;
     }
@@ -410,8 +424,8 @@ export function onPermissionRecord(rec: PermissionRecord, dir: string | null, st
     for (const s of takeNewOffers(dir, store, readRecords(dir, agent), (t) => gatesFor(trustLevel(store, t)), agent, stillOff)) {
       if (trustLevel(store, s.type) === "always_me") continue;
       log?.(`auto offer type=${s.type}`);
-      if (desktop) void notifier.desktop(READY_TITLE, readyNotice(s, agent)).catch(() => undefined);
     }
+    announceKinds(store, dir, notifier);
   } catch {
     log?.("auto: record hook failed");
   }
