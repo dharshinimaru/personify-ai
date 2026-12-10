@@ -29,6 +29,8 @@ import { execFileSync } from "node:child_process";
 import { readlinePrompter } from "./io.js";
 import { confirmRule, listRulesLines } from "./rulesCmd.js";
 import { statusLines } from "./status.js";
+import { homeLines } from "../ui/home.js";
+import { styleFor } from "../ui/style.js";
 import { experimentCommand, latencyCommand, logCommand, reviewCommand } from "./v3Cmds.js";
 import { trustCommand } from "./trustCmd.js";
 import { switchCommand } from "../ui/switch.js";
@@ -78,7 +80,7 @@ function usage(commands: Record<string, string> = COMMANDS, head = "usage: perso
 const runClaude = (args: string[]): void => void execFileSync("claude", args, { stdio: "ignore", timeout: 30_000 });
 
 export async function main(argv: string[]): Promise<number> {
-  let [command = "help", ...rest] = argv;
+  let [command = "home", ...rest] = argv;
   if (command === "dev") {
     const [sub, ...after] = rest;
     if (!sub || !(sub in DEV_COMMANDS)) {
@@ -113,8 +115,15 @@ export async function main(argv: string[]): Promise<number> {
         io.close();
       }
     }
+    case "home":
+      print(await homeLines(env, { style: styleFor() }));
+      return 0;
     case "status":
-      print(await statusLines(env));
+      if (rest.some((a) => a !== "--details")) {
+        console.log("usage: personify status [--details]");
+        return 1;
+      }
+      print(rest.includes("--details") ? await statusLines(env) : await homeLines(env, { style: styleFor(), all: true }));
       return 0;
     case "rules": {
       if (rest[0] === "confirm") {

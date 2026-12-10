@@ -33,6 +33,7 @@ import { hooksInstalled } from "./hooksState.js";
 import { readRecords, wouldAnswer, type PermissionRecord } from "../daemon/autoAnswer.js";
 import { orderRules } from "./review.js";
 import { ruleGrantsPermission } from "../engine/doneCheck.js";
+import { CONNECTED_KEY, connectedAgents } from "../ui/home.js";
 import { kindRows } from "../ui/kinds.js";
 import { plural } from "../ui/words.js";
 import { signalBreakdown } from "../ingest/decisions.js";
@@ -276,6 +277,7 @@ export async function runInit(deps: InitDeps): Promise<InitResult> {
       if (deps.mcp && connect.connected.includes("claude_code")) await deps.mcp({ claude_code: true });
       io.print();
 
+      store.setKv(CONNECTED_KEY, JSON.stringify(connectedAgents(env)));
       const on = kindRows(store, env.personifyDir).some((r) => r.state === "On");
       for (const l of doneScreen({ connect, on })) io.print(l);
       return { completed: true, connect, rules: scanned.rules.length, decisions: scanned.decisions.length, includedRepos: consent.includedRepos };

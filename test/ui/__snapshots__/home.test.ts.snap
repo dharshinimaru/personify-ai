@@ -1,0 +1,82 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`home screen > before init 1`] = `
+"Personify · Not set up yet                                    No agent connected
+
+It learns how you make the small calls when coding. Start with: personify init"
+`;
+
+exports[`home screen > drift: one warning at the top with the fix 1`] = `
+"Personify · Learning your judgment        Claude Code · Cursor · Codex connected
+! Done check paused, back to asking you: you undid a ch… · Fix: personify review
+
+Today
+  Nothing yet today.
+
+How far along it is (it only acts once it's proven, one kind at a time)
+  Done check          ░░░░░░░░░░  Paused: 0 of 30
+  Permission prompts  ░░░░░░░░░░  Learning: 0 of 50
+  Scope               ░░░░░░░░░░  Learning: 0 of 30
+  Approach            ░░░░░░░░░░  Learning: 0 of 30
+  Dependencies        ░░░░░░░░░░  Learning: 0 of 30
+  Tests               ░░░░░░░░░░  Learning: 0 of 30
+  … \`personify status\` shows all of them
+  Learning: It guesses silently and checks itself against what you do.
+            Nothing changes for your agent."
+`;
+
+exports[`home screen > empty: set up, nothing seen yet 1`] = `
+"Personify · Learning your judgment        Claude Code · Cursor · Codex connected
+
+Today
+  Nothing yet today.
+
+How far along it is (it only acts once it's proven, one kind at a time)
+  Permission prompts  ░░░░░░░░░░  Learning: 0 of 50
+  Done check          ░░░░░░░░░░  Learning: 0 of 30
+  Scope               ░░░░░░░░░░  Learning: 0 of 30
+  Approach            ░░░░░░░░░░  Learning: 0 of 30
+  Dependencies        ░░░░░░░░░░  Learning: 0 of 30
+  Tests               ░░░░░░░░░░  Learning: 0 of 30
+  … \`personify status\` shows all of them
+  Learning: It guesses silently and checks itself against what you do.
+            Nothing changes for your agent."
+`;
+
+exports[`home screen > learning: today's calls, and how far each kind is 1`] = `
+"Personify · Learning your judgment        Claude Code · Cursor · Codex connected
+
+Today
+  Held 1 of your red lines (force push)           personify log
+  Sent work back 1 time                           personify review  (3 to check)
+  Would have steered 2 times; you agreed with 1 of them
+
+How far along it is (it only acts once it's proven, one kind at a time)
+  Done check          ███░░░░░░░  Learning: 9 of 30
+  Naming              █░░░░░░░░░  Learning: 3 of 30
+  Scope               ░░░░░░░░░░  Learning: 2 of 30
+  Permission prompts  ░░░░░░░░░░  Learning: 0 of 50
+  Approach            ░░░░░░░░░░  Learning: 0 of 30
+  Dependencies        ░░░░░░░░░░  Learning: 0 of 30
+  … \`personify status\` shows all of them
+  Learning: It guesses silently and checks itself against what you do.
+            Nothing changes for your agent."
+`;
+
+exports[`home screen > ready: says what to type 1`] = `
+"Personify · Learning your judgment        Claude Code · Cursor · Codex connected
+
+Today
+  Nothing yet today.
+
+How far along it is (it only acts once it's proven, one kind at a time)
+  Permission prompts  ██████████  Ready: right 60 of 60  → personify on prompts
+  Naming              ██████████  Ready: right 38 of 40  → personify on naming
+  Done check          ░░░░░░░░░░  Learning: 0 of 30
+  Scope               ░░░░░░░░░░  Learning: 0 of 30
+  Approach            ░░░░░░░░░░  Learning: 0 of 30
+  Dependencies        ░░░░░░░░░░  Learning: 0 of 30
+  … \`personify status\` shows all of them
+  Learning: It guesses silently and checks itself against what you do.
+            Nothing changes for your agent."
+`;
