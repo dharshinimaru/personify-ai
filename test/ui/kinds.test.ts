@@ -65,7 +65,7 @@ describe("one list of kinds", () => {
     const store = fresh();
     calls(store, "done", 9);
     store.close();
-    expect(switchCommand("on", ["done"], t.env)).toEqual({ code: 1, lines: ["Done check isn't ready yet: 9 of 30. It keeps learning. See where it stands: personify status"] });
+    expect(switchCommand("on", ["done"], t.env)).toEqual({ code: 1, lines: ["Done check isn't ready yet: 9 of 30. It keeps learning: nothing changes for your agent. See: personify status"] });
     expect(switchCommand("on", ["risk"], t.env).lines[0]).toBe("Risk is always your call, so it can't be turned on.");
     expect(switchCommand("on", ["bogus"], t.env).lines[0]).toContain('There\'s no kind called "bogus"');
     expect(switchCommand("on", [], t.env).code).toBe(1);
