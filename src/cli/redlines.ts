@@ -5,6 +5,7 @@
  * saved as the first red line ({kind:"action", action:"credential_access"}). The engine gate
  * (src/engine/redLines.ts) enforces it unconditionally as well.
  */
+import { wrapText } from "../ui/style.js";
 import type { RedLine } from "../shared/schema.js";
 import type { Prompter } from "./io.js";
 
@@ -54,6 +55,11 @@ const NAMES: Record<ActionLine, { label: string; short: string; says: RegExp }> 
 };
 
 /** "Credentials (always) · Deleting files · path infra/**". */
+/** A list printed in full, wrapped to 80 columns. */
+const say = (io: Pick<Prompter, "print">, text: string): void => {
+  for (const line of wrapText(text, "  ")) io.print(line);
+};
+
 export const redLineList = (lines: RedLine[]): string =>
   withCredentialLine(lines).map((l) => (l.kind === "path" ? `path ${l.glob}` : l.action === "credential_access" ? "Credentials (always)" : NAMES[l.action].label)).join(" · ");
 
@@ -98,7 +104,7 @@ export function editRedLines(lines: RedLine[], text: string): { lines: RedLine[]
 export async function redLinesStep(io: Prompter, opts: RedLineOptions = {}): Promise<RedLine[]> {
   io.print(opts.heading ?? "Step 2 of 3 · What it will never decide for you");
   let lines = withCredentialLine(opts.current ?? REDLINE_CHOICES.filter((c) => c.defaultOn).map((c): RedLine => ({ kind: "action", action: c.action })));
-  io.print(`  ${redLineList(lines)}`);
+  say(io, redLineList(lines));
   if (!opts.yes) io.print(`  Enter to keep · or type e.g. ${HINT}`);
   while (!opts.yes) {
     const ans = await io.ask("  >");
@@ -109,10 +115,10 @@ export async function redLinesStep(io: Prompter, opts: RedLineOptions = {}): Pro
       continue;
     }
     lines = r.lines;
-    io.print(`  Now: ${redLineList(lines)}`);
+    say(io, `Now: ${redLineList(lines)}`);
     io.print("  Enter to save, or keep typing.");
   }
-  io.print(`  Saved: ${redLineSummary(lines)}`);
+  say(io, `Saved: ${redLineSummary(lines)}`);
   return lines;
 }
 

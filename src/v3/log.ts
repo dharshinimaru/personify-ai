@@ -9,6 +9,7 @@ import type { Store } from "../daemon/store.js";
 import type { V3Record } from "./record.js";
 import { loadSession } from "./session.js";
 import { listLines } from "../ui/log.js";
+import { isCall } from "../ui/actions.js";
 
 /** Calls made for the user in one session (history and quiz rows are not calls). */
 export const callsOf = (store: Pick<Store, "listV3">, sessionId: string): V3Record[] => store.listV3({ sessionId }).filter((r) => r.outcome !== undefined);
@@ -30,8 +31,9 @@ export function ordered(calls: V3Record[]): { worth: V3Record[]; rest: V3Record[
 }
 
 export const headlineFor = (calls: V3Record[]): string => {
-  const k = calls.filter(needsLook).length;
-  return `While you were away: ${calls.length} call${calls.length === 1 ? "" : "s"}, ${k} worth a look.`;
+  const real = calls.filter(isCall);
+  const k = real.filter(needsLook).length;
+  return `While you were away: ${real.length} call${real.length === 1 ? "" : "s"}, ${k} worth a look.`;
 };
 
 export function logLines(store: Pick<Store, "listV3" | "getKv" | "setKv" | "upsertV3">, sessionId: string, opts: { now?: Date; all?: boolean } = {}): string[] {

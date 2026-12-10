@@ -86,7 +86,7 @@ export function whyOf(r: V3Record, long = false): string {
 
 /** What you then did, once your next message or a review says. */
 function outcomeOf(r: V3Record): string {
-  if (r.verdict) return ` · you said: ${r.verdict}${r.alt ? ` (${r.alt})` : ""}`;
+  if (r.verdict) return ` · you said: it was ${r.verdict}${r.alt ? ` (${r.alt})` : ""}`;
   const same = agreed(r);
   if (same === undefined) return "";
   return ` · you did: ${r.choice === "proceed" ? "kept it" : "changed or stopped it"} · ${same ? "✓ matched" : "✗ differed"}`;
@@ -158,6 +158,11 @@ export function whyLines(store: Pick<Store, "listV3" | "listDecisions" | "listWo
     lines.push(...field("Why", whyOf(r)));
     if (line) lines.push("", "  Red lines always wait for you. Change them: personify redlines");
     else lines.push("", "  That was your own instruction, not a guess.");
+    return lines;
+  }
+  if (r.id.endsWith(":sentback")) {
+    lines.push(...field("Why", "your done rules sent it back"));
+    lines.push("", "  See your rules: personify rules");
     return lines;
   }
   lines.push(...field("Why", whyOf(r, true)));

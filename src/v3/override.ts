@@ -23,13 +23,12 @@ export interface Overridden {
 export function overrideLast(store: Store, sessionId: string, learned: (r: V3Record) => void = () => undefined): Overridden | undefined {
   const calls = store.listV3({ sessionId }).filter((r) => r.outcome !== undefined);
   const since = calls.map((r) => r.event).lastIndexOf("prompt_submit");
-  const last = calls
-    .slice(since + 1)
-    .filter((r) => {
-      const d = actOf(r);
-      return STOPS.has(d.act) && !d.would && !r.id.endsWith(":drift");
-    })
-    .at(-1);
+  const stops = calls.slice(since + 1).filter((r) => {
+    const d = actOf(r);
+    return STOPS.has(d.act) && !d.would && !r.id.endsWith(":drift");
+  });
+  // "do it anyway" is about an action: a held or steered one wins over the later "you're not done".
+  const last = stops.filter((r) => r.event !== "stop").at(-1) ?? stops.at(-1);
   if (!last) return undefined;
   if (/credential/.test(last.reason ?? "") || last.context.includes("credential")) return { record: last, refused: true };
   if (byTheirRule(last)) {

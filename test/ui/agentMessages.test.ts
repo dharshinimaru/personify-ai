@@ -87,6 +87,14 @@ describe("do it anyway", () => {
     expect(steer).toMatchObject({ verdict: "wrong", choice: "proceed", source: "review" });
   });
 
+  it("means the held action, even when a done check stopped it afterwards", async () => {
+    await send("PreToolUse", bash(push));
+    const held = callsOf(store, "s1").find((c) => c.outcome === "hold")!;
+    store.upsertV3({ ...held, id: "later:sentback", ts: new Date(Date.parse(held.ts) + 1000).toISOString(), event: "stop", outcome: "steer", context: "stopped the agent from finishing", reason: "sent back before finishing" });
+    await send("UserPromptSubmit", { prompt: "do it anyway" });
+    expect(await send("PreToolUse", bash(push))).toEqual({});
+  });
+
   it("does nothing when nothing was stopped", async () => {
     await send("PreToolUse", bash("ls"));
     expect(said(await send("UserPromptSubmit", { prompt: "do it anyway" }))).not.toContain("noted");

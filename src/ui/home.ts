@@ -112,7 +112,12 @@ function todayLines(store: Store, now: Date): string[] {
   const n = (a: Act, would = false): number => count.get(`${would ? "would " : ""}${a}`) ?? 0;
   const said: string[] = [];
   const named = [...redLines].filter((x) => x !== "your red lines").join(", ");
-  if (n("held")) said.push(`Held ${n("held")} of your red lines${named ? ` (${named})` : ""}`);
+  if (n("held")) {
+    // Names only as far as they fit beside the command on the right.
+    const names = [...redLines].filter((x) => x !== "your red lines");
+    const full = `Held ${n("held")} of your red lines${names.length ? ` (${named})` : ""}`;
+    said.push(full.length <= 44 || names.length < 2 ? full : `Held ${n("held")} of your red lines (${names[0]} +${names.length - 1})`);
+  }
   if (n("sent back")) said.push(`Sent work back ${times(n("sent back"))}`);
   if (n("steered")) said.push(`Steered ${times(n("steered"))}`);
   if (n("asked you")) said.push(`Asked you ${times(n("asked you"))}`);
