@@ -31,6 +31,7 @@ import { repoFromCwd } from "../engine/repoScope.js";
 import { armFor } from "../v3/experiment.js";
 import { endSession } from "../v3/log.js";
 import { logAnswered } from "../v3/consult.js";
+import { markPaused } from "../ui/paused.js";
 import { buildReinjectContext } from "./contextKeeper.js";
 import { loadDogfood, type Dogfood } from "./dogfood.js";
 import {
@@ -398,6 +399,7 @@ export function onPermissionRecord(rec: PermissionRecord, dir: string | null, st
       if ((agent === "claude_code" && modeOf(store, rec.type) === "auto") || repos.length) {
         if (agent === "claude_code") setMode(store, rec.type, "shadow");
         clearOffer(dir, rec.type, agent);
+        markPaused(store, "prompts", "you stopped or corrected an answer it gave for you");
         log?.(`auto paused type=${rec.type}`);
         if (desktop) void notifier.desktop("personify", `Stopped answering ${label} for you after you undid one. It will ask again once it earns it back.`).catch(() => undefined);
       }

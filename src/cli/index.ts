@@ -33,6 +33,7 @@ import { confirmRule, listRulesLines } from "./rulesCmd.js";
 import { statusLines } from "./status.js";
 import { experimentCommand, latencyCommand, logCommand, reviewCommand } from "./v3Cmds.js";
 import { trustCommand } from "./trustCmd.js";
+import { switchCommand } from "../ui/switch.js";
 import { awayCommand, reportCommand } from "./away.js";
 import { clearInbox } from "./inbox.js";
 import { saveUserName, userName } from "../engine/localLlm.js";
@@ -194,8 +195,15 @@ export async function main(argv: string[]): Promise<number> {
       print(r.lines);
       return r.code;
     }
+    case "on":
+    case "off": {
+      const r = switchCommand(command, rest, env);
+      print(r.lines);
+      return r.code;
+    }
     case "auto": {
-      const r = autoCommand(rest, env);
+      const [sub, ...after] = rest;
+      const r = sub === "on" || sub === "off" ? switchCommand(sub, after, env, true) : autoCommand(rest, env);
       print(r.lines);
       return r.code;
     }

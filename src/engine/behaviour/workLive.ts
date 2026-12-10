@@ -17,6 +17,7 @@ import { consented } from "../turnFeedback.js";
 import { changedSince, isShellWrite, type GitFile, type GitSnapshot } from "../../ingest/gitTurns.js";
 import { loadSession } from "../../v3/session.js";
 import { thresholdFor } from "./ledger.js";
+import { markPaused } from "../../ui/paused.js";
 import { applyWork, mayActOnWork, scoreWork, sentBack, WORK_KEY, workCalibrator, workEvidence, workMode, workPrior, workReason } from "./work.js";
 import type { WorkChange, WorkRecord } from "./workTypes.js";
 
@@ -152,6 +153,7 @@ export function labelWork(store: Store, sessionId: string, prompt: unknown, rewr
         store.setBehaviourMode(WORK_KEY, m.repo, "shadow");
         paused = true;
       }
+      if (paused) markPaused(store, "scope", "you undid a change it sent back");
     }
   }
   return paused;

@@ -12,6 +12,8 @@ import { MAX_ECE, promotionStatus, PROMOTION, type PermissionRecord, type TypeSt
 import { gatesFor, trustLevel } from "../../daemon/trust.js";
 import type { Store } from "../../daemon/store.js";
 import { behaviourKey, parseBehaviourKey } from "./keys.js";
+import { markPaused } from "../../ui/paused.js";
+import { uiOfCategory } from "../../ui/words.js";
 
 export { MAX_ECE };
 /** Labels the calibrator learns from (newest). */
@@ -125,7 +127,9 @@ export function settle(store: Store, id: string, outcome: BehaviourOutcome, answ
   store.upsertBehaviour({ ...r, outcome, ...(answer !== undefined ? { answer } : {}) });
   if (!r.auto || outcome === "accepted" || outcome === "noise") return undefined;
   const name = behaviourKey(r.behaviour, r.category);
-  return turnOffBehaviour(store, name) > 0 ? name : undefined;
+  if (turnOffBehaviour(store, name) === 0) return undefined;
+  markPaused(store, r.behaviour === "done" ? "done" : uiOfCategory(r.category), "you reversed something it did");
+  return name;
 }
 
 /** Fill in a score without losing a label that landed while the model was thinking. */
