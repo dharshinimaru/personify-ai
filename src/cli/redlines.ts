@@ -57,7 +57,8 @@ const NAMES: Record<ActionLine, { label: string; short: string; says: RegExp }> 
 /** "Credentials (always) · Deleting files · path infra/**". */
 /** A list printed in full, wrapped to 80 columns. */
 const say = (io: Pick<Prompter, "print">, text: string): void => {
-  for (const line of wrapText(text, "  ")) io.print(line);
+  // "path x" stays on one line.
+  for (const line of wrapText(text.replaceAll("path ", "path\u0000"), "  ")) io.print(line.replaceAll("\u0000", " "));
 };
 
 export const redLineList = (lines: RedLine[]): string =>

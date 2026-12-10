@@ -6,6 +6,7 @@ import type { Store } from "../daemon/store.js";
 import { redactSummary } from "../ingest/decisions.js";
 import { AGENT_NAMES } from "../daemon/agents.js";
 import { isTrainable, loadRecords, type V3Record } from "../v3/record.js";
+import type { DecisionKind } from "../v3/taxonomy.js";
 import { actOf, actWords, agreed, isCall, redLineOf } from "./actions.js";
 import { clip, WIDTH, wrapText } from "./style.js";
 import { HABIT_YOU, LEARNING_LINE, labelOfKind, plural } from "./words.js";
@@ -30,6 +31,8 @@ export const findNumbered = (store: Pick<Store, "listV3">, n: number): V3Record 
 
 /** What the agent was doing. */
 export function whatOf(r: V3Record): string {
+  // Up-front questions are about a whole task; its words are never stored, only which kinds were open.
+  if (r.context.startsWith("predicted: ")) return "a new task";
   if (r.context === "stopped the agent from finishing" || (r.event === "stop" && r.outcome === "pre_review")) return '"done"';
   return r.context
     .replace(/^ran: /, "")
@@ -78,6 +81,8 @@ export function whyOf(r: V3Record, long = false): string {
     const found = featuresIn(reason);
     return `${found.join(", ") || "work like this usually comes back"}${sureness(r, long)}`;
   }
+  const open = /^up-front questions: (.+?)(?: \(shadow\))?$/.exec(reason);
+  if (open) return `open questions on ${open[1]!.split(", ").map((k) => labelOfKind(k as DecisionKind).toLowerCase()).join(", ")}`;
   const act = actOf(r).act;
   if (act === "steered") return `you usually ${HABIT_YOU[r.kind]}${sureness(r, long)}`;
   if (act === "asked you") return r.unsure === false ? `you usually ${HABIT_YOU[r.kind]}${sureness(r, long)}` : `not sure what you'd want (${labelOfKind(r.kind).toLowerCase()})`;

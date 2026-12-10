@@ -33,7 +33,7 @@ import { calls, readyPrompts, setUp } from "./seed.js";
 import { call, day, NOW } from "./seedDay.js";
 
 const BANNED =
-  /\bshadow(?:ed)?\b|\bwatching\b|\bwatch-only\b|\bwatched\b|\bECE\b|\bBrier\b|calibration error|ask_or_proceed|file_placement|library_choice|done_ness|error_handling|check_in\b|\bkind:|\bv3\b|\bhooks?\b|\bMCP\b|\bdaemon\b|\bconsult\b|\bgates?\b|\barm\b|\bprior\b/i;
+  /\bshadow(?:ed)?\b|\bwatching\b|\bwatch-only\b|\bwatched\b|\bECE\b|\bBrier\b|calibration error|ask_or_proceed|file_placement|library_choice|done_ness|error_handling|check_in\b|predicted:|\bkind:|\bv3\b|\bhooks?\b|\bMCP\b|\bdaemon\b|\bconsult\b|\bgates?\b|\barm\b|\bprior\b/i;
 
 const clean = (where: string, text: string): void => {
   const bad = text.split("\n").filter((l) => BANNED.test(l));
@@ -70,6 +70,7 @@ function seedSessions(): void {
 function everyCall(store: Store): void {
   day(store);
   for (const [i, c] of [
+    call({ id: "upfront", event: "prompt_submit", outcome: "ask", shadow: true, kind: "ask_or_proceed", context: "predicted: risk, error_handling, check_in", reason: "up-front questions: error_handling, check_in (shadow)", worth: true }),
     call({ id: "x:answered", reason: "answered the permission prompt for you", kind: "ask_or_proceed" }),
     call({ id: "x:sentback", event: "stop", outcome: "steer", context: "stopped the agent from finishing", reason: "sent back before finishing (your done rules, a question, or the work check)", kind: "done", worth: true }),
     call({ id: "ask", outcome: "ask", shadow: true, unsure: true, reason: "unsure what they'd want (this kind hasn't earned asking, so it only watched)", kind: "dependency", worth: true }),
