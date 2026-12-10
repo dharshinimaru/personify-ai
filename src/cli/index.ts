@@ -39,21 +39,25 @@ import { awayCommand, reportCommand } from "./away.js";
 import { clearInbox } from "./inbox.js";
 import { saveUserName, userName } from "../engine/localLlm.js";
 
-/** What `personify --help` shows. */
+/** What `personify --help` shows: the everyday commands. */
 export const COMMANDS: Record<string, string> = {
-  init: "set up in 5 steps; `--yes` takes the recommended choices, `--no-login-item` skips start-at-login",
-  status: "does it help, how close it is, what it learned, what's connected",
-  log: "every call made for you in a session, the ones worth a look on top (`--session last|<id>`)",
-  review: "say where it was right or wrong (y / n / Enter); it learns at once",
-  redlines: "view and change red lines (things personify never decides for you), without re-running init",
-  auto: "what personify may do for you; `auto on <type>` / `auto off <type>`",
-  pause: "`pause --repo <path>`: personify answers allow and logs nothing for that repo (or add a .personify-off file)",
-  forget: "delete one rule (`forget <id>`), one repo's decisions and rules (`forget --repo <name>`), or `forget --all [--yes]` to wipe everything",
-  disconnect: "remove personify hooks and stop the daemon (keeps your data)",
+  "(nothing)": "home: today, and how far along each kind is",
+  init: "set up in 3 steps (--yes takes the recommended choices)",
+  log: "what it did, or would have done, and why",
+  review: "tell it where it was right or wrong",
+  why: "the full reason for one call: why <number>",
+  "on / off": "let it act for one kind, or stop: on done · off all",
+  redlines: "what it will never decide for you",
+  pause: "stay out of one repo: pause --repo <path>",
+  disconnect: "disconnect your agents (keeps what it learned)",
 };
 
 /** `personify dev <cmd>`. They also still work without `dev`, so existing setups keep working. */
 export const DEV_COMMANDS: Record<string, string> = {
+  status: "every kind; `status --details` for the numbers underneath",
+  rules: "list rules (id, strength, scope, active); `rules confirm <id>` to confirm one",
+  forget: "delete one rule (`forget <id>`), one repo's records (`forget --repo <name>`), or `forget --all [--yes]`",
+  auto: "the older form of on / off: `auto on <type>`, `auto off <type>` (`auto --details` for the numbers)",
   eval: "per-kind accuracy and the pre-review estimate, on your own history (local; `--kinds` skips the older comparison, `--model` adds the local model)",
   experiment: "`experiment start [--by session|repo] | status | stop`: Personify on vs only watching",
   latency: "how long the consult takes at each hook",
@@ -63,7 +67,6 @@ export const DEV_COMMANDS: Record<string, string> = {
   mcp: "serve `judge` to your agent over stdio, so it can ask what you would do (read-only)",
   "agent-tool": "give your connected agents that tool (Claude Code is set up for you; shows the lines for the others)",
   model: "the local model that learns your rules: `model` checks it, `model set <name>` changes it",
-  rules: "list rules (id, strength, scope, active); `rules confirm <id>` to confirm one",
   trust: "the dial per category (auto / ask / always me): `trust <category> auto|ask|me [--repo <name>]`",
   inbox: "what's waiting for you, what was answered for you; `inbox clear` empties the held list",
   report: "what happened while you were away: decided as you, needs you, caught (`--hours N`)",
@@ -75,6 +78,7 @@ export const DEV_COMMANDS: Record<string, string> = {
 function usage(commands: Record<string, string> = COMMANDS, head = "usage: personify <command>"): void {
   console.log(`${head}\n`);
   for (const [name, desc] of Object.entries(commands)) console.log(`  ${name.padEnd(15)} ${desc}`);
+  if (commands === COMMANDS) console.log("\n  Everything else: personify dev");
 }
 
 const runClaude = (args: string[]): void => void execFileSync("claude", args, { stdio: "ignore", timeout: 30_000 });
@@ -232,7 +236,11 @@ export async function main(argv: string[]): Promise<number> {
     }
     case "auto": {
       const [sub, ...after] = rest;
-      const r = sub === "on" || sub === "off" ? switchCommand(sub, after, env, true) : autoCommand(rest, env);
+      if (sub === undefined) {
+        print(await homeLines(env, { style: styleFor(), all: true }));
+        return 0;
+      }
+      const r = sub === "on" || sub === "off" ? switchCommand(sub, after, env, true) : autoCommand(rest.filter((a) => a !== "--details"), env);
       print(r.lines);
       return r.code;
     }
@@ -293,9 +301,12 @@ export async function main(argv: string[]): Promise<number> {
       print(r.lines);
       return r.ok ? 0 : 1;
     }
-    default:
+    default: {
+      const asked = command === "help" || command === "--help" || command === "-h";
+      if (!asked) console.log(`There's no command "${command}". These are the everyday ones:\n`);
       usage();
-      return command === "help" || command === "--help" || command === "-h" ? 0 : 1;
+      return asked ? 0 : 1;
+    }
   }
 }
 
@@ -307,12 +318,21 @@ function isEntryPoint(): boolean {
     return false;
   }
 }
+/** What happened, and the one command to run next. The stack only with --debug. */
+export function errorLines(err: unknown, argv: string[], debug: boolean): string[] {
+  const what = err instanceof Error ? err.message : "something unexpected went wrong";
+  const again = ["personify", ...argv, "--debug"].join(" ");
+  return debug && err instanceof Error && err.stack ? [err.stack] : [`personify: that didn't work: ${what}`, `To see the details, run: ${again}`];
+}
+
 const isEntry = isEntryPoint();
 if (isEntry) {
-  main(process.argv.slice(2)).then(
+  const debug = process.argv.includes("--debug");
+  const argv = process.argv.slice(2).filter((a) => a !== "--debug");
+  main(argv).then(
     (code) => process.exit(code),
     (err: unknown) => {
-      console.error(`personify: ${err instanceof Error ? err.message : "unexpected error"}`);
+      console.error(errorLines(err, argv, debug).join("\n"));
       process.exit(1);
     },
   );

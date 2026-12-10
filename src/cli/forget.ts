@@ -41,8 +41,8 @@ export async function forgetAll(env: CliEnv, io: Prompter, opts: { yes?: boolean
     return { lines: ["  Refusing to wipe: the data directory is not a .personify folder."], wiped: false };
   }
   io.print("This will:");
-  io.print("  - stop the personify daemon");
-  io.print("  - remove personify hooks from Claude Code, Cursor and Codex (other settings are kept)");
+  io.print("  - stop the Personify background service");
+  io.print("  - disconnect Claude Code, Cursor and Codex (your other settings are kept)");
   io.print(`  - DELETE ${tildify(env.personifyDir, env.home)}: every rule, decision, setting and the audit log`);
   if (!opts.yes && !(await io.confirm("Wipe everything?"))) return { lines: ["  Cancelled. Nothing was changed."], wiped: false };
 
@@ -51,7 +51,7 @@ export async function forgetAll(env: CliEnv, io: Prompter, opts: { yes?: boolean
   lines.push(...dc.lines.filter((l) => !l.includes("still in") && !l.includes("forget --all")));
   if (dc.failures > 0) {
     // Hooks that couldn't be removed would point at a daemon whose data we're about to delete. Stop here.
-    lines.push("", "  Not wiping data because some hooks could not be removed. Fix the config above and retry.");
+    lines.push("", "  Nothing was deleted: an agent couldn't be disconnected. Fix the file above, then run: personify forget --all");
     return { lines, wiped: false };
   }
   if (existsSync(env.personifyDir)) rmSync(env.personifyDir, { recursive: true, force: true });

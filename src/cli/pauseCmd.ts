@@ -20,7 +20,7 @@ export function pauseCommand(args: string[], env: CliEnv, cwd: string = process.
   return {
     lines: [
       r.added ? `  Paused ${tildify(r.path, env.home)}.` : `  ${tildify(r.path, env.home)} was already paused.`,
-      "  The daemon answers allow and logs nothing for events from it (no restart needed).",
+      "  Personify stays out of it: nothing is recorded and your agent works as usual.",
     ],
     code: 0,
   };

@@ -1,4 +1,4 @@
-/** `personify disconnect`: remove personify hooks from agent configs and stop the daemon. Keeps your data. */
+/** `personify disconnect`: take Personify out of agent settings and stop the daemon. Keeps your data. */
 import { tildify } from "../ingest/privacy/paths.js";
 import { nonstandardLines, uninstallFor } from "./connect.js";
 import { realDaemon, type DaemonControl } from "./daemonControl.js";
@@ -19,11 +19,11 @@ export async function disconnect(env: CliEnv, daemon: DaemonControl = realDaemon
     const r = uninstallFor(env, agent);
     if (!r.ok) {
       failures++;
-      lines.push(`  ${AGENT_LABEL[agent]}: could not remove hooks, config left untouched (${r.error})`);
+      lines.push(`  ${AGENT_LABEL[agent]}: couldn't disconnect, its settings are untouched (${r.error}). Fix that file, then run: personify disconnect`);
     } else if (r.changed) {
-      lines.push(`  ${AGENT_LABEL[agent]}: hooks removed${r.backupPath ? ` (backup: ${tildify(r.backupPath, env.home)})` : ""}`);
+      lines.push(`  ${AGENT_LABEL[agent]}: disconnected${r.backupPath ? ` (old settings saved: ${tildify(r.backupPath, env.home)})` : ""}`);
     } else {
-      lines.push(`  ${AGENT_LABEL[agent]}: nothing to remove`);
+      lines.push(`  ${AGENT_LABEL[agent]}: wasn't connected`);
     }
     if (r.ok && r.removedNonstandard) lines.push(...nonstandardLines(AGENT_LABEL[agent], r.removedNonstandard, "removed"));
   }
@@ -34,7 +34,7 @@ export async function disconnect(env: CliEnv, daemon: DaemonControl = realDaemon
     if (r.message) lines.push(r.message);
   }
   const d = await daemon.stop(env);
-  lines.push(d.stopped ? "  Daemon stopped." : "  Daemon was not running (or not started by personify).");
+  lines.push(d.stopped ? "  Background service stopped." : "  Background service wasn't running (or Personify didn't start it).");
   lines.push("", `  Your learned rules and decisions are still in ${tildify(env.personifyDir, env.home)}.`, "  `personify forget --all` deletes them.");
   return { lines, failures };
 }

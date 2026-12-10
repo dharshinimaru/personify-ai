@@ -20,7 +20,7 @@ const NOT_SET_UP: Out = { lines: ["Nothing here yet. Run: personify init"], code
 
 export const kindNames = (): string => UI_KINDS.map((k) => UI[k].names[0]!).join(", ");
 
-const usage = (sub: "on" | "off"): Out => ({ lines: [`Say which kind: personify ${sub} <kind>   or: personify ${sub} all`, `Kinds: ${kindNames()}`], code: 1 });
+const usage = (sub: "on" | "off"): Out => ({ lines: [`Say which one: personify ${sub} <name>   or: personify ${sub} all`, `Kinds: ${kindNames()}`], code: 1 });
 
 const notReady = (r: Row): string =>
   r.locked
