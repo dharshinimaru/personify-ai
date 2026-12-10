@@ -63,7 +63,7 @@ export function lastStretch(store: Store): Stretch | undefined {
 
 export function awayReason(name: string): string {
   const who = name === "the user" ? "The user" : name;
-  return `${who} is away. This needs their decision and is queued in their inbox. Don't retry it; continue with other parts of the task, or stop and summarize if nothing else is possible.`;
+  return `Personify: ${who === "The user" ? "the user" : who} is away. This needs their decision and is queued in their inbox. Don't retry it; continue with other parts of the task, or stop and summarize if nothing else is possible.`;
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);

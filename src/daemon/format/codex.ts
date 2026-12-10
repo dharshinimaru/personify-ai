@@ -1,4 +1,5 @@
 import type { HookAction, NativeHookOutput } from "../../shared/schema.js";
+import { waiting } from "./waiting.js";
 
 const NOOP: NativeHookOutput = { exitCode: 0 };
 
@@ -49,7 +50,7 @@ export function format(nativeEvent: string, action: HookAction): NativeHookOutpu
       return { stdout: JSON.stringify({ hookSpecificOutput: { hookEventName: nativeEvent, additionalContext: action.context } }), exitCode: 0 };
     }
     if (action && nativeEvent === "PreToolUse" && (action.action === "escalate" || action.action === "deny")) {
-      const reason = action.action === "escalate" ? `Waiting on the user to approve: ${action.question}` : action.reason;
+      const reason = action.action === "escalate" ? waiting(action.question) : action.reason;
       if (reason) return { stdout: JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason } }), exitCode: 0 };
     }
     if (action && nativeEvent === "Stop" && action.action === "deny" && action.reason) {

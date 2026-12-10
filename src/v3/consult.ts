@@ -35,6 +35,7 @@ import { addRecord, buildModel, evidenceCount, predict, type Prediction, type V3
 import { labelPending } from "./label.js";
 import { judgeInstruction } from "./instruction.js";
 import { REVIEW_STAMP } from "./review.js";
+import { overrideLast, saysOverride } from "./override.js";
 import { hasTodo, preReview } from "./prereview.js";
 import { breaks, explicitAllowances, explicitProhibitions, FORBIDDEN_TEXT } from "./explicit.js";
 import { preflight } from "./preflight.js";
@@ -42,6 +43,7 @@ import { loadRecords, SOURCE_WEIGHT, type V3Outcome, type V3Record } from "./rec
 import { loadSession, mayPlainSteer, noteSteer, saveSession, type SessionState } from "./session.js";
 import { DECISION_KINDS, KIND_LABEL, kindOf, kindOfAction, type DecisionKind } from "./taxonomy.js";
 import { earned } from "./trust.js";
+import { HABIT, labelOfKind, plural } from "../ui/words.js";
 
 export interface ConsultDeps {
   store: Store;
@@ -191,10 +193,20 @@ const rulesFor = (store: Store, kind: DecisionKind, repo?: string): Rule[] => qu
 /** "The same steer" is the same kind and rule, whatever the counts have moved to. */
 export const steerKey = (d: ConsultDeps, kind: DecisionKind, repo: string | undefined): string => `${kind}|${rulesFor(d.store, kind, repo)[0]?.id ?? ""}`;
 
+/** How many past calls of theirs the guess rests on. */
+export const pastCalls = (p: Prediction): number => Math.round(p.prior.level === "exact" ? p.prior.exactN : p.prior.kindN);
+
 export function steerText(d: ConsultDeps, p: Prediction, repo: string | undefined): string {
   const rule = rulesFor(d.store, p.kind, repo)[0];
-  return `Personify: ${name(d)} has pushed back on ${evidenceCount(p)} ${KIND_LABEL[p.kind]} choices${p.prior.level === "exact" ? " like this" : " so far"}${repo ? ` (in ${repo})` : ""}.${rule ? ` Their rule: "${redactSummary(rule.text, 120)}".` : ""} Take the smaller option, or check with them first.`;
+  const first = `Personify (${Math.round(p.confidence * 100)}% sure, from ${plural(pastCalls(p), "past call")}): ${name(d)} usually ${HABIT[p.kind]}. Do that unless the task says otherwise.`;
+  return rule ? `${first}\nTheir rule: "${redactSummary(rule.text, 120)}".` : first;
 }
+
+/** What a stopped call was about to do, as it is named to the agent. */
+const stopped = (context: string): string => `"${redactSummary(context.replace(/^ran: /, ""), 90)}"`;
+
+export const heldText = (d: ConsultDeps, context: string): string =>
+  `Personify: held ${stopped(context)}: it's one of ${name(d)}'s red lines. Ask them before ${context.startsWith("ran: ") ? "running" : "doing"} it.`;
 
 const topPreferences = (store: Store, repo: string | undefined, k = 3): string[] => quotable(store, repo).slice(0, k).map((r) => `- ${redactSummary(r.text, 140)}`);
 
@@ -284,7 +296,9 @@ export async function consult(d: ConsultDeps, i: ConsultInput): Promise<HookActi
     usedModel = res.usedModel;
     const hold = res.override?.action === "escalate" && res.redLine === true;
     if (send) {
-      if (res.extra.length) out = merge(existing, res.extra);
+      // The user said to do it anyway: a block from the engine's own checks is lifted too.
+      if (res.allow && existing.action === "deny") out = { action: "allow" };
+      if (res.extra.length) out = merge(out, res.extra);
       if (res.override) out = combine(out, res.override);
       out = speak(event, out);
     } else {
@@ -305,6 +319,8 @@ interface Result {
   override?: HookAction;
   /** The override is a red-line hold: sent in either arm. */
   redLine?: boolean;
+  /** The user said to do this anyway. */
+  allow?: boolean;
   usedModel: boolean;
 }
 
@@ -329,13 +345,23 @@ async function onEvent(d: ConsultDeps, i: ConsultInput, st: SessionState, model:
       const w = watchlist(model, event.repo);
       // Nothing set up and nothing learned: say nothing.
       const known = model.size > 0 || d.store.getSettings() !== undefined;
-      const lines = [...(!known || (existing.action === "inject" && existing.context.includes("`judge`")) ? [] : judgeInstruction()), ...(w.length ? [`In ${event.repo ?? "this repo"} they usually want a check first on: ${w.join("; ")}.`] : [])];
+      const lines = [...(!known || (existing.action === "inject" && existing.context.includes("`judge`")) ? [] : judgeInstruction()), ...(w.length ? [`Personify: in ${event.repo ?? "this repo"} they usually want a check first on: ${w.join("; ")}.`] : [])];
       res.extra.push(...lines);
       log(d, event, arm, { outcome: "proceed", reason: w.length ? `session context; watching ${w.length} kind(s)` : "session context", kind: "ask_or_proceed", context: "session start", ms: done(), path: "fast", worth: false });
       return res;
     }
 
     case "prompt_submit": {
+      st.override = undefined;
+      if (saysOverride(i.raw && typeof i.raw === "object" ? (i.raw as Record<string, unknown>).prompt : undefined)) {
+        const o = overrideLast(d.store, event.sessionId, (r) => learn(d.store, r));
+        if (o) {
+          if (!o.refused) st.override = { context: o.record.context, stop: o.record.event === "stop" };
+          const text = o.refused ? "Personify: credentials stay held. The user has to approve that one themselves." : "Personify: noted. Go ahead; that won't be stopped again for this request.";
+          if (event.agent === "cursor") st.queued.push(text);
+          else res.extra.push(text);
+        }
+      }
       // The user's message is the label for what the agent did before it.
       labelPending(d.store, event.sessionId, i.raw && typeof i.raw === "object" ? (i.raw as Record<string, unknown>).prompt : undefined, (r) => learn(d.store, r), event.timestamp);
       st.loops = 0;
@@ -420,6 +446,13 @@ async function onEvent(d: ConsultDeps, i: ConsultInput, st: SessionState, model:
       const rawInput = i.raw && typeof i.raw === "object" && (i.raw as Record<string, unknown>).tool_input && typeof (i.raw as Record<string, unknown>).tool_input === "object" ? ((i.raw as Record<string, unknown>).tool_input as Record<string, unknown>) : undefined;
       if (rawInput && [rawInput.new_string, rawInput.content, rawInput.new_source].some(hasTodo)) st.todo = true;
       if (patch?.split("\n").some((l) => l.startsWith("+") && hasTodo(l))) st.todo = true;
+      // "do it anyway": the same thing goes through once. A credential hold from the engine still stands.
+      if (st.override?.context === a.context && existing.action !== "escalate") {
+        delete st.override;
+        res.allow = true;
+        log(d, event, arm, { outcome: "proceed", reason: "you said to do it anyway", kind: a.kind, context: a.context, ms: done(), path: "none", worth: false });
+        return res;
+      }
       const redLines = d.store.getSettings()?.redLines ?? [];
       // A patch is checked by what it does to which files, not by words inside the code.
       const guarded = patch === undefined ? { event, input: rawInput } : { event: { ...event, tool: { name: "Bash", input: {} } }, input: { command: parsePatch(patch).map((f) => `${f.op === "Delete" ? "rm" : "edit"} ${f.from ? `${f.from} ` : ""}${f.path}`).join("\n") } };
@@ -444,7 +477,7 @@ async function onEvent(d: ConsultDeps, i: ConsultInput, st: SessionState, model:
         return res;
       }
       if (held) {
-        const q = redactSummary(`Red line (${never!.replace("red_line:", "").replace(/_/g, " ")}): ${a.context}. Approve?`, 180);
+        const q = heldText(d, a.context);
         res.override = { action: "escalate", question: q, decisionId: `v3:${event.id}` };
         res.redLine = true;
         log(d, event, arm, { outcome: "hold", reason: `red line: ${never!.replace("red_line:", "").replace(/_/g, " ")}`, kind: a.kind, context: a.context, path, ms: done(), worth: true });
@@ -489,7 +522,7 @@ async function onEvent(d: ConsultDeps, i: ConsultInput, st: SessionState, model:
       }
       if (pred.abstain && ASK_WHEN_UNSURE.has(a.kind)) {
         const mayAsk = earned(d.store, a.kind, event.repo);
-        if (mayAsk) res.override = { action: "escalate", question: redactSummary(`Personify isn't sure you'd want this (${KIND_LABEL[a.kind]}): ${a.context}. Check with you first?`, 180), decisionId: `v3:${event.id}` };
+        if (mayAsk) res.override = { action: "escalate", question: `Personify: not sure ${name(d)} would want this (${labelOfKind(a.kind).toLowerCase()}): ${stopped(a.context)}. Check with them before doing it.`, decisionId: `v3:${event.id}` };
         log(d, event, arm, { outcome: "ask", reason: mayAsk ? "unsure what they'd want; asked" : "unsure what they'd want (this kind hasn't earned asking, so it only watched)", kind: a.kind, context: a.context, pred, path, shadow: !mayAsk, ms: done(), worth: true });
         return res;
       }
@@ -505,6 +538,11 @@ async function onEvent(d: ConsultDeps, i: ConsultInput, st: SessionState, model:
     }
 
     case "stop": {
+      if (st.override?.stop) {
+        res.allow = true;
+        log(d, event, arm, { outcome: "proceed", reason: "you said to do it anyway", kind: "done", context: "finished", ms: done(), path: "none", worth: false });
+        return res;
+      }
       if (existing.action === "deny" && send) {
         log(d, event, arm, { outcome: "steer", reason: "sent back before finishing (your done rules, a question, or the work check)", kind: "done", context: "stopped the agent from finishing", ms: done(), path: "none", worth: true, suffix: ":sentback" });
       }

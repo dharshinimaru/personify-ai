@@ -75,7 +75,7 @@ export class RuleGate implements PolicyGate {
       return {
         action: "escalate",
         question: redactSummary(
-          `Credential/keychain access (${cred.rule}): ${redactSummary(proposed, 80)}. Approve?`,
+          `Personify: held credential/keychain access (${cred.rule}): ${redactSummary(proposed, 60)}. Ask the user first.`,
           MAX,
         ),
         decisionId: this.idFor(decision),

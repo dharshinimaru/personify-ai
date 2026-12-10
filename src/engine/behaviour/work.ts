@@ -192,5 +192,5 @@ export function workReason(name: string, prior: WorkPrior, rules: Rule[]): strin
   const who = name === "the user" ? "The user" : name;
   const quoted = rules.slice(0, 2).map((r) => redactSummary(r.text, 140)).join("; ");
   const then = quoted ? ` Their rule${rules.length > 1 ? "s" : ""}: ${quoted}.` : "";
-  return `${who} usually rewrites or sends back changes to ${w.pattern} (${times(w)} so far).${then} Check your change against that, fix what you would expect to be changed, then finish.`;
+  return `Personify: ${who === "The user" ? "the user" : who} usually rewrites or sends back changes to ${w.pattern} (${times(w)} so far).${then} Check your change against that, fix what you would expect to be changed, then finish.`;
 }

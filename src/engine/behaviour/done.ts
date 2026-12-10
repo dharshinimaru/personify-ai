@@ -16,5 +16,5 @@ export function doneReasonRules(store: Store, repo: string | undefined, root: st
 }
 
 export function doneReason(name: string, rules: Rule[]): string {
-  return `Before finishing: ${name} would likely say this isn't done. Their rules: ${rules.map((r) => `"${redactSummary(r.text, 140)}"`).join("; ")}. Check each one now (run the tests if a rule needs it), fix what fails, then finish.`;
+  return `Personify: before finishing, ${name} would likely say this isn't done. Their rules: ${rules.map((r) => `"${redactSummary(r.text, 140)}"`).join("; ")}. Check each one now (run the tests if a rule needs it), fix what fails, then finish.`;
 }

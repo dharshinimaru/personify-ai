@@ -1,4 +1,5 @@
 import type { HookAction, NativeHookOutput } from "../../shared/schema.js";
+import { waiting } from "./waiting.js";
 
 const NOOP: NativeHookOutput = { exitCode: 0 };
 
@@ -72,7 +73,7 @@ export function format(nativeEvent: string, action: HookAction): NativeHookOutpu
           nonEmpty(action.question) &&
           (nativeEvent === "preToolUse" || nativeEvent === "beforeShellExecution")
         ) {
-          return json(permissionBody(nativeEvent, "deny", `Waiting on the user to approve: ${action.question}`));
+          return json(permissionBody(nativeEvent, "deny", waiting(action.question)));
         }
         return { exitCode: 0 };
       }

@@ -36,7 +36,7 @@ describe("steers earn trust first", () => {
   it("never steers a kind at 0 of 30, even when turned on and sure; logs what it would have said", async () => {
     store.setBehaviourMode(modeKey("naming"), "", "auto");
     expect(kindStatus(store, "naming").labelled).toBe(0);
-    for (let i = 0; i < 12; i++) expect(await send("PreToolUse", bash(`mv src/a${i}.ts src/b${i}.ts`))).not.toContain("pushed back");
+    for (let i = 0; i < 12; i++) expect(await send("PreToolUse", bash(`mv src/a${i}.ts src/b${i}.ts`))).not.toContain("Sam usually");
     const calls = callsOf(store, "s1").filter((c) => c.kind === "naming");
     expect(calls).toHaveLength(12);
     expect(calls.every((c) => c.shadow === true && c.reason?.startsWith("would have steered:"))).toBe(true);
@@ -51,7 +51,7 @@ describe("steers earn trust first", () => {
 
   it("steers once turned on and past the bar", async () => {
     earnKind(store, "naming", "app");
-    expect(await send("PreToolUse", bash("mv src/a.ts src/b.ts"))).toContain("pushed back");
+    expect(await send("PreToolUse", bash("mv src/a.ts src/b.ts"))).toContain("Sam usually");
   });
 
   it("still holds red lines and still says what the prompt ruled out", async () => {

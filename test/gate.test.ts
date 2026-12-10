@@ -102,7 +102,7 @@ describe("RuleGate credential red line", () => {
         ),
         "escalate",
       );
-      expect(action.question).toContain("Credential/keychain access");
+      expect(action.question).toContain("Personify: held credential/keychain access");
     },
   );
 

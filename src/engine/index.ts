@@ -357,7 +357,7 @@ async function handleCore(rawEvent: AgentEvent, raw: unknown, off = false): Prom
         if (d) void shadow(d, event, features(d, event, { redLine: hit.rule }));
         return {
           action: "escalate",
-          question: redactSummary(`Agent wants credential/keychain access via ${event.tool.name} (${hit.rule}). Approve?`, 160),
+          question: redactSummary(`Personify: held ${event.tool.name} reading a credential or keychain (${hit.rule}): it's one of the user's red lines. Ask them before running it.`, 200),
           decisionId: shadowId(event.id),
         };
       }

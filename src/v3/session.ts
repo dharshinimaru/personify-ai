@@ -37,6 +37,8 @@ export interface SessionState {
   reminded?: Forbidden[];
   /** The repo's uncommitted files at the user's last prompt (paths and stamps), to see what the turn changed. */
   git?: GitSnapshot;
+  /** What the user said to do anyway: let through once in this turn. */
+  override?: { context: string; stop: boolean };
   /** The `experiment` arm this session was put in. */
   arm?: "on" | "off";
 }

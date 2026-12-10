@@ -90,7 +90,7 @@ describe("AskUserQuestion", () => {
     r.on("question:library_choice");
     const out = await r.send("PreToolUse", LIB);
     expect(out!.hookSpecificOutput.permissionDecision).toBe("deny");
-    expect(out!.hookSpecificOutput.permissionDecisionReason).toMatch(/^Personify, answering as Sam: date-fns\. Sam chose "date-fns" in 20 of 20 similar cases/);
+    expect(out!.hookSpecificOutput.permissionDecisionReason).toMatch(/^Personify: answering as Sam: date-fns\. Sam chose "date-fns" in 20 of 20 similar cases/);
     expect(r.store.listInbox({ status: "open" })).toEqual([]);
     // Asked again in the same turn: that one is the user's.
     expect(await r.send("PreToolUse", LIB)).toBeNull();

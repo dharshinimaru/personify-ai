@@ -62,7 +62,7 @@ describe("catching work you'd reject", () => {
     // A red line is held for the user (v3: "hold, always"), never answered or denied by the objection check.
     const held = await r.send("PreToolUse", { tool_name: "Bash", tool_input: { command: "npm install zod" } });
     expect(held!.hookSpecificOutput.permissionDecision).toBe("ask");
-    expect(held!.hookSpecificOutput.permissionDecisionReason).toContain("Red line (add dependency)");
+    expect(held!.hookSpecificOutput.permissionDecisionReason).toContain("Personify: held \"npm install zod\": it's one of Sam's red lines.");
     expect(caught(r)).toEqual([]);
   });
 

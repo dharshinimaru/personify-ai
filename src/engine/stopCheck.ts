@@ -46,7 +46,7 @@ export function buildChecklist(goal: string, rules: Rule[]): string {
   const g = redactSummary(latestGoal(goal), 160);
   const items = rules.map((r, i) => `${i + 1}. ${redactSummary(r.text, 140)}`);
   const text = [
-    "Before you stop, verify against the task goal and confirm each item (this check runs once):",
+    "Personify: before you stop, verify against the task goal and confirm each item (this check runs once):",
     `Goal: ${g}`,
     ...items,
     "If anything is unverified, do it now. Then state what you verified and finish.",

@@ -9,7 +9,8 @@
 import type { Store } from "../daemon/store.js";
 import type { AgentEvent } from "../shared/schema.js";
 import { predict, type V3Model } from "./model.js";
-import { DECISION_KINDS, KIND_LABEL, type DecisionKind } from "./taxonomy.js";
+import { DECISION_KINDS, type DecisionKind } from "./taxonomy.js";
+import { labelOfKind } from "../ui/words.js";
 
 export const MAX_QUESTIONS = 3;
 
@@ -116,7 +117,7 @@ export function preflight(store: Store, model: V3Model, event: AgentEvent, promp
     context,
     instruction: (qs) =>
       qs.length
-        ? [`Personify: before you start, ask ${who} these ${qs.length === 1 ? "question" : `${qs.length} questions`} in ONE message (one question per line), then work from their answers without interrupting again:`, ...qs.map((q, i) => `${i + 1}. ${q.text} (${KIND_LABEL[q.kind]})`)].join("\n")
+        ? [`Personify: before you start, ask ${who} these ${qs.length === 1 ? "question" : `${qs.length} questions`} in ONE message (one question per line), then work from their answers without interrupting again:`, ...qs.map((q, i) => `${i + 1}. ${q.text} (${labelOfKind(q.kind).toLowerCase()})`)].join("\n")
         : "",
   };
 }

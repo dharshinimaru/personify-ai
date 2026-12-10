@@ -168,5 +168,5 @@ export function answerReason(name: string, answers: { question: string; choice: 
     const about = answers.length > 1 ? `"${redactSummary(a.question, 80)}" → ` : "";
     return `${about}${picked}.${a.evidence ? ` ${who} ${a.evidence}.` : ""}`;
   });
-  return `Personify, answering as ${name}: ${parts.join(" ")} Continue with that; don't ask this again.`;
+  return `Personify: answering as ${name}: ${parts.join(" ")} Continue with that; don't ask this again.`;
 }

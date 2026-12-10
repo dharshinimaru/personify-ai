@@ -36,7 +36,7 @@ describe("Cursor", () => {
     expect(await send("cursor", "sessionStart", {})).toContain("judge");
     const mv = { tool_name: "Shell", tool_input: { command: "mv src/a.ts src/b.ts" } };
     expect(await send("cursor", "preToolUse", mv)).toBe("");
-    expect(JSON.parse(await send("cursor", "postToolUse", mv)).additional_context).toContain("pushed back");
+    expect(JSON.parse(await send("cursor", "postToolUse", mv)).additional_context).toContain("Sam usually");
     expect(JSON.parse(await send("cursor", "preToolUse", { tool_name: "Shell", tool_input: { command: "rm src/a.ts" } })).permission).toBe("deny");
   });
 });
@@ -45,7 +45,7 @@ describe("Codex", () => {
   it("gets session context, a steer, and a red-line deny", async () => {
     expect(await send("codex", "SessionStart", { source: "startup" })).toContain("judge");
     const steer = JSON.parse(await send("codex", "PreToolUse", { tool_name: "Bash", tool_input: { command: "mv src/a.ts src/b.ts" } }));
-    expect(steer.hookSpecificOutput.additionalContext).toContain("pushed back");
+    expect(steer.hookSpecificOutput.additionalContext).toContain("Sam usually");
     const held = JSON.parse(await send("codex", "PreToolUse", { tool_name: "Bash", tool_input: { command: "rm -rf src" } }));
     expect(held.hookSpecificOutput.permissionDecision).toBe("deny");
   });
