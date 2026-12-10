@@ -1,0 +1,148 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`help > lists the everyday commands 1`] = `
+"usage: personify <command>
+
+  (nothing)       home: today, and how far along each kind is
+  init            set up in 3 steps (--yes takes the recommended choices)
+  log             what it did, or would have done, and why
+  review          tell it where it was right or wrong
+  why             the full reason for one call: why <number>
+  on / off        let it act for one kind, or stop: on done · off all
+  redlines        what it will never decide for you
+  pause           stay out of one repo: pause --repo <path>
+  disconnect      disconnect your agents (keeps what it learned)
+
+  Everything else: personify dev
+There's no command "bogus". These are the everyday ones:
+
+usage: personify <command>
+
+  (nothing)       home: today, and how far along each kind is
+  init            set up in 3 steps (--yes takes the recommended choices)
+  log             what it did, or would have done, and why
+  review          tell it where it was right or wrong
+  why             the full reason for one call: why <number>
+  on / off        let it act for one kind, or stop: on done · off all
+  redlines        what it will never decide for you
+  pause           stay out of one repo: pause --repo <path>
+  disconnect      disconnect your agents (keeps what it learned)
+
+  Everything else: personify dev"
+`;
+
+exports[`init > a pasted block of commands 1`] = `
+"Personify learns how you make the small calls when coding, so your agent
+does the work your way. Everything stays on this Mac.
+
+Step 1 of 3 · Learn from your past sessions
+  Found 2 sessions in 1 repo. It keeps short notes of what you approved,
+  corrected or rejected. It never keeps code, and never opens keys or .env files.
+  Learn from it? [Enter = yes · c = choose · n = start fresh · ? = what it reads]   Didn't understand that. Press Enter for yes, or type c, n or ? (q quits).
+  Learn from it? [Enter = yes · c = choose · n = start fresh · ? = what it reads]   Learning from 1 repo.
+  Reading your history...
+  Trying it on your recent prompts (this can take a few minutes)...
+  ✓ Learned from 2 decisions. You often push back. You push back most on: new dependencies.
+  What it noticed:
+    · Prefer the stdlib over new dependencies.
+    Edit any time: personify rules
+
+Step 2 of 3 · What it will never decide for you
+  Credentials (always) · Deleting files · Force push · Database migrations
+  Enter to keep · or type e.g. "remove migrations", "add path infra/**"
+  >   Saved: Credentials, Deleting files, Force push, Migrations
+
+Step 3 of 3 · Connect your agents
+  Claude Code ✓ found.  Connect it? [Enter = yes · c = choose]   Nothing connected; your agent settings are unchanged. Connect later: personify init
+
+Nothing is connected yet, so it isn't learning from new work.
+  Connect when you're ready: personify init
+  See what it noticed:       personify rules
+"
+`;
+
+exports[`init > all three steps, taking the recommended answers 1`] = `
+"Personify learns how you make the small calls when coding, so your agent
+does the work your way. Everything stays on this Mac.
+
+Step 1 of 3 · Learn from your past sessions
+  Found 2 sessions in 1 repo. It keeps short notes of what you approved,
+  corrected or rejected. It never keeps code, and never opens keys or .env files.
+  Learn from it? [Enter = yes · c = choose · n = start fresh · ? = what it reads] 
+  Learning from 1 repo.
+  Reading your history...
+  Trying it on your recent prompts (this can take a few minutes)...
+  ✓ Learned from 2 decisions. You often push back. You push back most on: new dependencies.
+  What it noticed:
+    · Prefer the stdlib over new dependencies.
+    Edit any time: personify rules
+
+Step 2 of 3 · What it will never decide for you
+  Credentials (always) · Deleting files · Force push · Database migrations
+  Enter to keep · or type e.g. "remove migrations", "add path infra/**"
+  > 
+  Saved: Credentials, Deleting files, Force push, Migrations
+
+Step 3 of 3 · Connect your agents
+  Claude Code ✓ found.  Connect it? [Enter = yes · c = choose] 
+  ✓ Claude Code connected. Old settings saved: ~/.claude/settings.json.personify-backup-X
+  ! Your agents can't start Personify yet: it isn't on your PATH. Run, and add to your shell profile:
+    export PATH="$(npm prefix -g)/bin:$PATH"
+  ✓ Background service running
+
+You're set. For the next few days it only learns: your agents work exactly as before.
+  Once a day: "Today: 41 calls. It agreed with you 39 times."
+  See it any time: personify"
+`;
+
+exports[`init > answers it doesn't understand are asked again 1`] = `
+"Personify learns how you make the small calls when coding, so your agent
+does the work your way. Everything stays on this Mac.
+
+Step 1 of 3 · Learn from your past sessions
+  Found 2 sessions in 1 repo. It keeps short notes of what you approved,
+  corrected or rejected. It never keeps code, and never opens keys or .env files.
+  Learn from it? [Enter = yes · c = choose · n = start fresh · ? = what it reads] 
+  Didn't understand that. Press Enter for yes, or type c, n or ? (q quits).
+  Learn from it? [Enter = yes · c = choose · n = start fresh · ? = what it reads] 
+  Learning from 1 repo.
+  Reading your history...
+  Trying it on your recent prompts (this can take a few minutes)...
+  ✓ Learned from 2 decisions. You often push back. You push back most on: new dependencies.
+  What it noticed:
+    · Prefer the stdlib over new dependencies.
+    Edit any time: personify rules
+
+Step 2 of 3 · What it will never decide for you
+  Credentials (always) · Deleting files · Force push · Database migrations
+  Enter to keep · or type e.g. "remove migrations", "add path infra/**"
+  > 
+  Didn't understand "3". Type e.g. "remove migrations", "add path infra/**", or press Enter.
+  > 
+  Saved: Credentials, Deleting files, Force push, Migrations
+
+Step 3 of 3 · Connect your agents
+  Claude Code ✓ found.  Connect it? [Enter = yes · c = choose] 
+  Didn't understand that. Press Enter to connect, c to choose, or n for none.
+  Claude Code ✓ found.  Connect it? [Enter = yes · c = choose] 
+  Nothing connected; your agent settings are unchanged. Connect later: personify init
+
+Nothing is connected yet, so it isn't learning from new work.
+  Connect when you're ready: personify init
+  See what it noticed:       personify rules"
+`;
+
+exports[`what an agent is told > every message 1`] = `
+{
+  "againstARule": "Personify: the user's rule "Run it end to end" applies to this. Change course so it holds, then carry on.",
+  "answered": "Personify: answering as the user: Yes, go ahead. Continue with that; don't ask this again.",
+  "away": "Personify: the user is away. This needs their decision and is queued in their inbox. Don't retry it; continue with other parts of the task, or stop and summarize if nothing else is possible.",
+  "checklist": "Personify: before you stop, verify against the task goal and confirm each item (this check runs once):
+Goal: add a button
+1. Run it end to end
+If anything is unverified, do it now. Then state what you verified and finish.",
+  "doneCheck": "Personify: before finishing, the user would likely say this isn't done. Their rules: "Run it end to end". Check each one now (run the tests if a rule needs it), fix what fails, then finish.",
+  "held": "Personify: held "git push --force": it's one of the user's red lines. Ask them before running it.",
+  "steered": "Personify (87% sure, from 12 past calls): the user usually keeps changes small and to the task. Do that unless the task says otherwise.",
+}
+`;
