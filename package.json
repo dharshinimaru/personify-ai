@@ -1,6 +1,6 @@
 {
   "name": "personify-ai",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Alpha: learns how you answer your coding agents' permission prompts and answers routine ones for you after it has proven it matches you. Runs locally.",
   "keywords": [
     "claude-code",
