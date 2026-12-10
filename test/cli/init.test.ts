@@ -40,10 +40,10 @@ function seed(): string {
 
 describe("personify init", () => {
   const base = () => ({ env: t.env, llm: () => llm, pathVar: "", replay: async () => undefined });
-  /** Repo 1, keep the red lines, no extra path, then yes or no to the hooks. */
-  const answers = (hooks: "y" | "n") => ["1", "", "n", hooks];
+  /** Learn from everything, keep the red lines, then connect or not. */
+  const answers = (connect: "y" | "n") => ["", "", connect];
 
-  it("runs the 5 steps into a temp home and ends by only watching", async () => {
+  it("runs the 3 steps into a temp home and ends by only learning", async () => {
     t = tempHome();
     const repo = seed();
     const log: string[] = [];
@@ -67,16 +67,14 @@ describe("personify init", () => {
     store.close();
 
     const out = io.out.join("\n");
-    for (const head of ["Check your setup", "Choose what it learns from", "What it learned", "Your red lines", "Connect"].map((h, i) => `Step ${i + 1} of 5 · ${h}`)) expect(out).toContain(head);
-    expect(out).toMatch(/From \d+ past decisions in \d+ sessions: you approved \d+, refused \d+, corrected \d+/);
+    for (const head of ["Learn from your past sessions", "What it will never decide for you", "Connect your agents"].map((h, i) => `Step ${i + 1} of 3 · ${h}`)) expect(out).toContain(head);
+    expect(out).toMatch(/✓ Learned from \d+ decisions\./);
     expect(out).toContain("· Prefer the stdlib over new dependencies.");
-    expect(out).toContain("Not enough past prompts to try it on yet.");
-    expect(out).toContain("You're set up. Personify is now watching.");
-    expect(out).toMatch(/It needs about \d+ more answered prompts before it can help\./);
-    expect(out).toContain("personify auto on ask_or_proceed");
+    expect(out).toContain("Edit any time: personify rules");
+    expect(out).toContain("Saved: Credentials,");
+    expect(out).toContain("You're set. For the next few days it only learns: your agents work exactly as before.");
     // Words a new user shouldn't have to know.
-    expect(out).not.toMatch(/shadow|escalat|drift|inject|promot|labell|would[- ]act|decision type/i);
-    for (const cmd of ["status", "disconnect"]) expect(out).toContain(`personify ${cmd}`);
+    expect(out).not.toMatch(/shadow|escalat|drift|inject|promot|labell|would[- ]act|decision type|hooks?\b|daemon/i);
   });
 
   it("--yes asks nothing: all repos, default red lines, every agent, and says what it did", async () => {
@@ -90,11 +88,11 @@ describe("personify init", () => {
     const out = io.out.join("\n");
     expect(out).toMatch(/NEVER READS/);
     expect(out).toContain("Learning from 1 repo.");
-    expect(out).toContain("Red lines: credential access (always on), delete files, force push, db migration.");
-    expect(out).toContain("Claude Code: added.");
+    expect(out).toContain("Saved: Credentials,");
+    expect(out).toContain("✓ Claude Code connected");
   });
 
-  it("quitting at step 2 leaves no learned data and does not touch configs", async () => {
+  it("quitting at step 1 leaves no learned data and does not touch configs", async () => {
     t = tempHome();
     seed();
     const before = readFileSync(t.env.claudeSettingsPath, "utf8");
@@ -115,7 +113,7 @@ describe("personify init", () => {
     expect(r.completed).toBe(true);
     expect(readFileSync(t.env.claudeSettingsPath, "utf8")).toBe(before);
     expect(log).toEqual([]);
-    expect(io.out.join("\n")).toContain("not connected to any agent");
+    expect(io.out.join("\n")).toContain("Nothing is connected yet");
   });
 
   it("works without a model: decisions kept, no rules, nothing sent", async () => {
@@ -125,13 +123,13 @@ describe("personify init", () => {
     const r = await runInit({ ...base(), io, daemon: daemon([]), llm: () => undefined });
     expect(r.rules).toBe(0);
     expect(r.decisions).toBeGreaterThan(0);
-    expect(io.out.join("\n")).toContain("No model was ready");
+    expect(io.out.join("\n")).toContain("No local model, so no rules were written yet.");
   });
 
   it("includes no repos when none are checked, and scans nothing", async () => {
     t = tempHome();
     seed();
-    const r = await runInit({ io: scriptedPrompter(["n", "", "n", "n"]), env: t.env, daemon: daemon([]), llm: () => llm, pathVar: "" });
+    const r = await runInit({ io: scriptedPrompter(["n", "", "n"]), env: t.env, daemon: daemon([]), llm: () => llm, pathVar: "" });
     expect(r.includedRepos).toEqual([]);
     expect(r.decisions).toBe(0);
   });
@@ -140,17 +138,17 @@ describe("personify init", () => {
     t = tempHome();
     const io = scriptedPrompter([]);
     expect((await runInit({ io, env: t.env, daemon: daemon([]) })).completed).toBe(false);
-    expect(io.out.join("\n")).toContain("No supported agent found");
+    expect(io.out.join("\n")).toContain("No Claude Code, Cursor or Codex found");
   });
 
   it("re-running init does not clobber a mode already chosen", async () => {
     t = tempHome();
     seed();
-    await runInit({ io: scriptedPrompter(["1", "", "n", "n"]), replay: async () => undefined, env: t.env, daemon: daemon([]), llm: () => llm, pathVar: "" });
+    await runInit({ io: scriptedPrompter(["", "", "n"]), replay: async () => undefined, env: t.env, daemon: daemon([]), llm: () => llm, pathVar: "" });
     const store = openStore(t.env.dbPath);
     store.upsertAutonomy({ decisionType: "scope", mode: "auto", sampleSize: 12 });
     store.close();
-    await runInit({ io: scriptedPrompter(["1", "", "n", "n"]), replay: async () => undefined, env: t.env, daemon: daemon([]), llm: () => llm, pathVar: "" });
+    await runInit({ io: scriptedPrompter(["", "", "n"]), replay: async () => undefined, env: t.env, daemon: daemon([]), llm: () => llm, pathVar: "" });
     const again = openStore(t.env.dbPath);
     expect(again.listAutonomy().find((a) => a.decisionType === "scope")?.mode).toBe("auto");
     again.close();
@@ -159,24 +157,22 @@ describe("personify init", () => {
   it("a re-run cannot drop the credential red line", async () => {
     t = tempHome();
     seed();
-    await runInit({ io: scriptedPrompter(["1", "", "n", "n"]), replay: async () => undefined, env: t.env, daemon: daemon([]), llm: () => llm, pathVar: "" });
+    await runInit({ io: scriptedPrompter(["", "", "n"]), replay: async () => undefined, env: t.env, daemon: daemon([]), llm: () => llm, pathVar: "" });
     const store = openStore(t.env.dbPath);
     const cur = store.getSettings("local")!;
     store.saveSettings({ ...cur, redLines: [] }); // simulate a tampered/older settings row
     store.close();
-    await runInit({ io: scriptedPrompter(["1", "", "n", "n"]), replay: async () => undefined, env: t.env, daemon: daemon([]), llm: () => llm, pathVar: "" });
+    await runInit({ io: scriptedPrompter(["", "", "n"]), replay: async () => undefined, env: t.env, daemon: daemon([]), llm: () => llm, pathVar: "" });
     const again = openStore(t.env.dbPath);
     expect(again.getSettings("local")!.redLines[0]).toEqual({ kind: "action", action: "credential_access" });
     again.close();
   });
 
   it("done screen reflects whether anything was connected", () => {
-    const none = doneScreen({ connect: { connected: [], declined: ["claude_code"], failed: [] }, needed: "N" }).join("\n");
-    expect(none).toContain("not connected");
-    expect(none).not.toContain("now watching");
-    const both = doneScreen({ connect: { connected: ["claude_code", "cursor"], declined: [], failed: [] }, needed: "It needs about 10 more prompts you answer yourself before it can help." }).join("\n");
-    expect(both).toContain("Use Claude Code or Cursor as usual.");
-    expect(both).toContain("about 10 more prompts you answer yourself");
-    expect(both).toContain("Each agent earns its own trust");
+    const none = doneScreen({ connect: { connected: [], declined: ["claude_code"], failed: [] } }).join("\n");
+    expect(none).toContain("Nothing is connected yet");
+    expect(none).not.toContain("only learns");
+    const both = doneScreen({ connect: { connected: ["claude_code", "cursor"], declined: [], failed: [] } }).join("\n");
+    expect(both).toContain("only learns");
   });
 });

@@ -35,32 +35,30 @@ describe("personify redlines", () => {
     seed([{ kind: "action", action: "force_push" }]);
     const io = scriptedPrompter([""]);
     expect((await redlinesCommand(t.env, io)).code).toBe(0);
-    const out = io.out.join("\n");
-    expect(out).toMatch(/credential access \(always on\)/);
-    expect(out).toMatch(/force push/);
+    expect(io.out.join("\n")).toContain("Credentials (always) · Force push");
     expect(saved()).toEqual([CREDENTIAL_LINE, { kind: "action", action: "force_push" }]);
   });
 
-  it("changes red lines with the init choices, including custom path globs", async () => {
+  it("changes red lines with the init words, including custom paths", async () => {
     t = tempHome();
     seed([{ kind: "action", action: "force_push" }]);
-    const io = scriptedPrompter(["y", "2 3", "", "y", "infra/**", "bad\u0001", ""]);
+    const io = scriptedPrompter(["add deleting files, remove force push", "add path infra/**", ""]);
     await redlinesCommand(t.env, io);
     expect(saved()).toEqual([CREDENTIAL_LINE, { kind: "action", action: "delete_files" }, { kind: "path", glob: "infra/**" }]);
     expect(io.out.join("\n")).toMatch(/Saved/);
   });
 
-  it("can uncheck everything except the locked credential line", async () => {
+  it("can remove everything except the locked credential line", async () => {
     t = tempHome();
     seed([{ kind: "action", action: "delete_files" }, { kind: "path", glob: "x/**" }]);
-    await redlinesCommand(t.env, scriptedPrompter(["y", "2 5", "", "n"]));
+    await redlinesCommand(t.env, scriptedPrompter(["remove deleting files, remove path x/**", ""]));
     expect(saved()).toEqual([CREDENTIAL_LINE]);
   });
 
   it("keeps the other settings", async () => {
     t = tempHome();
     seed();
-    await redlinesCommand(t.env, scriptedPrompter(["y", "3"]));
+    await redlinesCommand(t.env, scriptedPrompter(["add force push", ""]));
     const store = openStore(t.env.dbPath);
     expect(store.getSettings("local")).toMatchObject({ confidenceThreshold: 0.9, preferAskOverGuess: true });
     store.close();

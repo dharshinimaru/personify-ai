@@ -1,20 +1,19 @@
 /**
- * Step 4: red lines checklist. Red lines are always left to the user, never auto-answered.
+ * Red lines, changed in words ("remove migrations", "add path infra/**"). Red lines are always left to the user, never auto-answered.
  *
- * Credential access is pre-checked and LOCKED: it cannot be unchecked, and it is always
+ * Credential access is on and LOCKED: it cannot be removed, and it is always
  * saved as the first red line ({kind:"action", action:"credential_access"}). The engine gate
  * (src/engine/redLines.ts) enforces it unconditionally as well.
  */
 import type { RedLine } from "../shared/schema.js";
 import type { Prompter } from "./io.js";
-import { parseSelection } from "./consent.js";
 
 type ActionLine = Extract<RedLine, { kind: "action" }>["action"];
 
 export interface RedLineChoice {
   label: string;
   action: ActionLine;
-  /** Pre-checked in the UI. */
+  /** Recommended. */
   defaultOn: boolean;
 }
 
@@ -39,69 +38,82 @@ export function validGlob(g: string): boolean {
 
 export interface RedLineOptions {
   heading?: string;
-  /** What is set now (a re-run keeps it). Omit for a first setup: every default is checked. */
+  /** What is set now (a re-run keeps it). Omit for a first setup: the recommended ones. */
   current?: RedLine[];
-  /** Keep what is checked without asking (init --yes). */
+  /** Keep them without asking (init --yes). */
   yes?: boolean;
 }
 
-export async function redLinesStep(io: Prompter, opts: RedLineOptions = {}): Promise<RedLine[]> {
-  io.print(opts.heading ?? "Step 4 of 5 · Your red lines");
-  const current = opts.current;
-  const has = (a: ActionLine): boolean => !!current?.some((l) => l.kind === "action" && l.action === a);
-  const checked = new Set(REDLINE_CHOICES.filter((c) => (current ? has(c.action) : c.defaultOn)).map((c) => c.action));
-  io.print("  Personify never answers these for you:");
-  io.print("  [x]  1. Credential access (keychain, ~/.ssh, .env, tokens)   always on, built in");
-  // Protected paths already set are listed too, so they can be unchecked.
-  const paths = (current ?? []).filter((l): l is Extract<RedLine, { kind: "path" }> => l.kind === "path");
-  const checkedPaths = new Set(paths.map((l) => l.glob));
-  const boxes = (): void => {
-    REDLINE_CHOICES.forEach((c, i) => io.print(`  [${checked.has(c.action) ? "x" : " "}]  ${i + 2}. ${c.label}`));
-    paths.forEach((l, i) => io.print(`  [${checkedPaths.has(l.glob) ? "x" : " "}]  ${i + 2 + REDLINE_CHOICES.length}. ${describeRedLine(l)}`));
-  };
-  boxes();
-  // Lines set elsewhere (other actions) are kept.
-  const kept = (current ?? []).filter((l) => l.kind === "action" && l.action !== "credential_access" && !REDLINE_CHOICES.some((c) => c.action === l.action));
-  for (const l of kept) io.print(`  [x]     ${describeRedLine(l)}`);
+const NAMES: Record<ActionLine, { label: string; short: string; says: RegExp }> = {
+  credential_access: { label: "Credentials", short: "Credentials", says: /^(credentials?( access)?|keys|secrets)$/ },
+  delete_files: { label: "Deleting files", short: "Deleting files", says: /^(delet(e|es|ing)( files?)?|files?|file deletion|deletion)$/ },
+  force_push: { label: "Force push", short: "Force push", says: /^(force[ -]?push(es|ing)?|push)$/ },
+  db_migration: { label: "Database migrations", short: "Migrations", says: /^((database|db) )?migrations?$/ },
+  rewrite_history: { label: "Rewriting git history", short: "Rewriting history", says: /^(rewrit(e|ing) (git )?history|history( rewrites?)?)$/ },
+  add_dependency: { label: "New dependencies", short: "New dependencies", says: /^((new |adding )?(dependenc(y|ies)|packages?|librar(y|ies)))$/ },
+};
 
-  const max = REDLINE_CHOICES.length + paths.length + 1;
-  while (!opts.yes) {
-    const ans = await io.ask("Press Enter to keep these, or type numbers to check or uncheck (e.g. 3):");
-    if (ans === "") break;
-    const sel = /^[\d\s,-]+$/.test(ans) ? parseSelection(ans, max) : undefined;
-    if (!sel) {
-      io.print(`  Didn't understand that. Type numbers from 2 to ${max}, or press Enter.`);
+/** "Credentials (always) · Deleting files · path infra/**". */
+export const redLineList = (lines: RedLine[]): string =>
+  withCredentialLine(lines).map((l) => (l.kind === "path" ? `path ${l.glob}` : l.action === "credential_access" ? "Credentials (always)" : NAMES[l.action].label)).join(" · ");
+
+export const redLineSummary = (lines: RedLine[]): string => withCredentialLine(lines).map((l) => (l.kind === "path" ? `path ${l.glob}` : NAMES[l.action].short)).join(", ");
+
+const HINT = '"remove migrations", "add path infra/**"';
+
+/**
+ * "remove migrations, add path infra/**" applied to the current lines. Adding what is already there or
+ * removing what isn't changes nothing, so saying something twice can never switch it off. All or nothing.
+ */
+export function editRedLines(lines: RedLine[], text: string): { lines: RedLine[] } | { error: string } {
+  let out = withCredentialLine(lines);
+  for (const part of text.split(/\s*(?:,|;|\band\b)\s*/i).map((p) => p.trim()).filter(Boolean)) {
+    const m = /^(add|remove)\s+(.+)$/i.exec(part);
+    const bad = { error: `Didn't understand "${part.slice(0, 60)}". Type e.g. ${HINT}, or press Enter.` };
+    if (!m) return bad;
+    const add = m[1]!.toLowerCase() === "add";
+    const rest = m[2]!.trim();
+    const path = /^path\s+(\S+)$/i.exec(rest)?.[1] ?? (!add && out.some((l) => l.kind === "path" && l.glob === rest) ? rest : undefined);
+    if (path !== undefined) {
+      if (!validGlob(path)) return bad;
+      const has = out.some((l) => l.kind === "path" && l.glob === path);
+      if (add && !has) out = [...out, { kind: "path", glob: path }];
+      else if (!add && !has) return { error: `There's no protected path "${path}".` };
+      else if (!add) out = out.filter((l) => !(l.kind === "path" && l.glob === path));
       continue;
     }
-    for (const i of sel) {
-      const c = REDLINE_CHOICES[i - 1];
-      const g = paths[i - 1 - REDLINE_CHOICES.length]?.glob;
-      if (c && !checked.delete(c.action)) checked.add(c.action);
-      else if (g && !checkedPaths.delete(g)) checkedPaths.add(g);
+    const action = (Object.keys(NAMES) as ActionLine[]).find((a) => NAMES[a].says.test(rest.toLowerCase().replace(/\s+/g, " ")));
+    if (!action) return bad;
+    if (action === "credential_access") {
+      if (!add) return { error: "Credentials are always yours: that one can't be removed." };
+      continue;
     }
-    boxes();
+    const has = out.some((l) => l.kind === "action" && l.action === action);
+    if (add && !has) out = [...out, { kind: "action", action }];
+    if (!add) out = out.filter((l) => !(l.kind === "action" && l.action === action));
   }
+  return { lines: out };
+}
 
-  const lines: RedLine[] = [
-    ...REDLINE_CHOICES.filter((c) => checked.has(c.action)).map((c): RedLine => ({ kind: "action", action: c.action })),
-    ...kept,
-    ...paths.filter((l) => checkedPaths.has(l.glob)),
-  ];
-  if (!opts.yes && (await io.confirm("Add a protected path too?"))) {
-    io.print("  One path per line (e.g. infra/** or db/schema.sql). An empty line finishes.");
-    for (;;) {
-      const g = await io.ask("  path:");
-      if (!g) break;
-      if (!validGlob(g)) {
-        io.print("  That doesn't look like a path; skipped.");
-        continue;
-      }
-      if (!lines.some((l) => l.kind === "path" && l.glob === g)) lines.push({ kind: "path", glob: g });
+export async function redLinesStep(io: Prompter, opts: RedLineOptions = {}): Promise<RedLine[]> {
+  io.print(opts.heading ?? "Step 2 of 3 · What it will never decide for you");
+  let lines = withCredentialLine(opts.current ?? REDLINE_CHOICES.filter((c) => c.defaultOn).map((c): RedLine => ({ kind: "action", action: c.action })));
+  io.print(`  ${redLineList(lines)}`);
+  if (!opts.yes) io.print(`  Enter to keep · or type e.g. ${HINT}`);
+  while (!opts.yes) {
+    const ans = await io.ask("  >");
+    if (ans === "") break;
+    const r = editRedLines(lines, ans);
+    if ("error" in r) {
+      io.print(`  ${r.error}`);
+      continue;
     }
+    lines = r.lines;
+    io.print(`  Now: ${redLineList(lines)}`);
+    io.print("  Enter to save, or keep typing.");
   }
-  const all = withCredentialLine(lines);
-  io.print(`  Red lines: ${all.map(describeRedLine).join(", ")}.`);
-  return all;
+  io.print(`  Saved: ${redLineSummary(lines)}`);
+  return lines;
 }
 
 export function describeRedLine(l: RedLine): string {

@@ -94,22 +94,22 @@ describe("start at login", () => {
 });
 
 describe("connect, disconnect, status", () => {
-  it("init's connect step asks (default yes) and enables it", async () => {
+  it("init's connect step enables it without another question", async () => {
     t = tempHome();
     seedClaude();
     const { deps, calls } = runner();
-    const io = scriptedPrompter(["y", ""]); // install hooks; start at login: Enter = yes
+    const io = scriptedPrompter(["y"]);
     const r = await connectStep(io, t.env, only, daemon([]), "", deps);
     expect(r.loginItem).toBe("enabled");
-    expect(io.out.join("\n")).toContain("Start personify when you log in? [Y/n]");
+    expect(io.out.join("\n")).toContain("✓ Starts when you log in");
     expect(calls.map((c) => c[0])).toEqual(["bootout", "bootstrap"]);
   });
 
-  it("declining writes nothing; other systems skip the question", async () => {
+  it("connecting nothing writes nothing; other systems get a line", async () => {
     t = tempHome();
     seedClaude();
     const a = runner();
-    expect((await connectStep(scriptedPrompter(["y", "n"]), t.env, only, daemon([]), "", a.deps)).loginItem).toBe("declined");
+    expect((await connectStep(scriptedPrompter(["n"]), t.env, only, daemon([]), "", a.deps)).loginItem).toBeUndefined();
     expect(existsSync(plistPathFor(t.env))).toBe(false);
     const io = scriptedPrompter(["y"]);
     const r = await connectStep(io, t.env, only, daemon([]), "", { ...a.deps, platform: "linux" });

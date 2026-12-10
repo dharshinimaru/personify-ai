@@ -46,13 +46,25 @@ describe("consent screen", () => {
     expect((await consentStep(scriptedPrompter([]), repos, env)).consented).toBe(false);
   });
 
-  it("Enter never means none: it asks again with the options spelled out", async () => {
-    const io = scriptedPrompter(["", "a"]);
+  it("Enter takes every repo, and the question says so", async () => {
+    const io = scriptedPrompter([""]);
     expect((await consentStep(io, repos, env)).includedRepos).toHaveLength(3);
     const out = io.out.join("\n");
-    expect(out).toContain("Step 2 of 5 · Choose what it learns from");
-    expect(out).toContain("Nothing chosen yet");
-    expect(out.match(/all listed \(recommended\)/g)).toHaveLength(2);
+    expect(out).toContain("Step 1 of 3 · Learn from your past sessions");
+    expect(out).toContain("Found 6 sessions in 3 repos.");
+    expect(out).toContain("Learn from all 3? [Enter = yes · c = choose · n = start fresh · ? = what it reads]");
+  });
+
+  it("an answer it doesn't know is asked again, never taken", async () => {
+    const io = scriptedPrompter(["personify status", "3", "n"]);
+    expect((await consentStep(io, repos, env)).includedRepos).toEqual([]);
+    expect(io.out.join("\n").match(/Didn't understand/g)).toHaveLength(2);
+  });
+
+  it("? shows everything it reads, then asks again", async () => {
+    const io = scriptedPrompter(["?", "n"]);
+    await consentStep(io, repos, env);
+    expect(io.out.join("\n")).toMatch(/NEVER READS/);
   });
 
   it("n learns from no repos, but setup goes on", async () => {
@@ -66,7 +78,7 @@ describe("consent screen", () => {
   });
 
   it("includes only the checked repos, as absolute roots", async () => {
-    const io = scriptedPrompter(["1 3"]);
+    const io = scriptedPrompter(["c", "1 3"]);
     expect(await consentStep(io, repos, env)).toEqual({
       consented: true,
       includedRepos: ["/home/u/code/a", "/home/u/code/c"],
@@ -74,7 +86,7 @@ describe("consent screen", () => {
   });
 
   it("re-asks on bad input", async () => {
-    const io = scriptedPrompter(["99", "2"]);
+    const io = scriptedPrompter(["c", "99", "2"]);
     expect((await consentStep(io, repos, env)).includedRepos).toEqual(["/home/u/code/b"]);
     expect(io.out.join("\n")).toMatch(/Didn't understand/);
   });

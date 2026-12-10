@@ -1,8 +1,8 @@
 /**
- * Step 1 of init: Node, Ollama, and the model. Each thing that's wrong gets one line with the exact
- * command that fixes it, and setup waits until the model answers or the user quits.
+ * Part of init: Node, Ollama, and the model. Each thing that's wrong gets one line with the exact
+ * command that fixes it, `personify init` carries on without it; the older loop that waits is kept for callers that need the model.
  *
- * Reads only Personify's own model setting; nothing of the user's is touched before step 2.
+ * Reads only Personify's own model setting; nothing of the user's is touched before consent.
  */
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -50,11 +50,18 @@ export function nodeCheck(io: Prompter, version: string): boolean {
 const same = (a: string, b: string): boolean => a.toLowerCase().replace(/:latest$/, "") === b.toLowerCase().replace(/:latest$/, "");
 
 /** The ready model and its client, or undefined when the user quits (or, with --yes, it can't be fixed). */
-export async function modelCheck(io: Prompter, env: CliEnv, checks: SystemChecks, yes = false): Promise<{ llm: LlmClient; cfg: LocalLlmConfig } | undefined> {
+export async function modelCheck(
+  io: Prompter,
+  env: CliEnv,
+  checks: SystemChecks,
+  yes = false,
+  /** init: one line when it works, and a problem says what to run instead of waiting. */
+  brief = false,
+): Promise<{ llm: LlmClient; cfg: LocalLlmConfig } | undefined> {
   const { url, model } = resolveLocalLlmConfig({ dir: env.personifyDir });
   let pullFailed = false;
   const again = async (): Promise<boolean> => {
-    if (yes) return false;
+    if (yes || brief) return false;
     const a = (await io.ask("Press Enter to check again, or q to quit:")).toLowerCase();
     return a !== "q" && !io.eof();
   };
@@ -71,7 +78,7 @@ export async function modelCheck(io: Prompter, env: CliEnv, checks: SystemChecks
       if (await again()) continue;
       return undefined;
     }
-    io.print("  ✓ Ollama is running");
+    if (!brief) io.print("  ✓ Ollama is running");
     if (!installed.some((m) => same(m, model))) {
       io.print(`  ✗ The model ${model} isn't downloaded. Fix: ollama pull ${model}`);
       const size = model === DEFAULT_LOCAL_MODEL ? "the 4 GB model" : model;
@@ -95,7 +102,7 @@ export async function modelCheck(io: Prompter, env: CliEnv, checks: SystemChecks
       if (await again()) continue;
       return undefined;
     }
-    io.print(`  ✓ ${model} answers, on this machine`);
+    io.print(brief ? `  ✓ Local model ready (${model})` : `  ✓ ${model} answers, on this machine`);
     return { llm, cfg: { url, model } };
   }
 }

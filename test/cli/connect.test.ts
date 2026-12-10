@@ -46,13 +46,22 @@ describe("connect step", () => {
     expect(r.daemon).toBe("skipped");
   });
 
-  it("Enter alone adds nothing: it asks again; closed stdin is No", async () => {
+  it("Enter connects what was found; anything unknown is asked again", async () => {
     t = tempHome();
     seedClaude();
-    const io = scriptedPrompter(["", "y"]);
+    const io = scriptedPrompter(["npm test", ""]);
     expect((await connectStep(io, t.env, present, fakeDaemon([]), "")).connected).toEqual(["claude_code", "cursor"]);
-    expect(io.out.join("\n")).toContain("Type y to add them");
-    expect(io.out.join("\n")).toContain("Personify sees each permission prompt. For now it only watches.");
+    expect(io.out.join("\n")).toContain("Claude Code ✓  Cursor ✓ found.  Connect both? [Enter = yes · c = choose]");
+    expect(io.out.join("\n")).toContain("Press Enter to connect");
+  });
+
+  it("c chooses which ones", async () => {
+    t = tempHome();
+    seedClaude();
+    const r = await connectStep(scriptedPrompter(["c", "vim", "claude"]), t.env, present, fakeDaemon([]), "");
+    expect(r.connected).toEqual(["claude_code"]);
+    expect(r.declined).toEqual(["cursor"]);
+    expect(existsSync(t.env.cursorHooksPath)).toBe(false);
   });
 
   it("--yes connects every detected agent without asking", async () => {
@@ -61,7 +70,7 @@ describe("connect step", () => {
     const io = scriptedPrompter([]);
     const r = await connectStep(io, t.env, present, fakeDaemon([]), "", undefined, true);
     expect(r.connected).toEqual(["claude_code", "cursor"]);
-    expect(io.out.join("\n")).not.toContain("[y/n]");
+    expect(io.out.join("\n")).not.toContain("Enter = yes");
   });
 
   it("closed stdin is No", async () => {

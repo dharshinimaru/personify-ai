@@ -1,45 +1,59 @@
 import { describe, expect, it } from "vitest";
 import { scriptedPrompter } from "../../src/cli/io.js";
-import { CREDENTIAL_LINE, redLinesStep, withCredentialLine } from "../../src/cli/redlines.js";
+import { CREDENTIAL_LINE, editRedLines, redLinesStep, withCredentialLine } from "../../src/cli/redlines.js";
 
 describe("red lines step", () => {
-  it("shows credential access pre-checked and locked", async () => {
-    const io = scriptedPrompter([""]);
-    await redLinesStep(io);
-    expect(io.out.join("\n")).toMatch(/\[x\]\s+1\. Credential access/);
-  });
-
   const DEFAULTS = [
     CREDENTIAL_LINE,
     { kind: "action", action: "delete_files" },
     { kind: "action", action: "force_push" },
     { kind: "action", action: "db_migration" },
-  ];
+  ] as const;
+  const step = async (answers: string[]) => {
+    const io = scriptedPrompter(answers);
+    const lines = await redLinesStep(io);
+    return { lines, out: io.out.join("\n") };
+  };
 
-  it("Enter keeps the pre-checked defaults", async () => {
-    const io = scriptedPrompter(["", ""]);
-    expect(await redLinesStep(io)).toEqual(DEFAULTS);
-    expect(io.out.join("\n")).toContain("Step 4 of 5 · Your red lines");
+  it("Enter keeps the recommended ones, with no numbers to toggle", async () => {
+    const r = await step([""]);
+    expect(r.lines).toEqual(DEFAULTS);
+    expect(r.out).toContain("Step 2 of 3 · What it will never decide for you");
+    expect(r.out).toContain("Credentials (always) · Deleting files · Force push · Database migrations");
+    expect(r.out).not.toMatch(/\[x\]|\b2\./);
   });
 
-  it("numbers check and uncheck", async () => {
-    expect(await redLinesStep(scriptedPrompter(["3 4", "", "n"]))).toEqual(DEFAULTS.slice(0, 2));
+  it("removes and adds in words, and prints the result before saving", async () => {
+    const r = await step(["remove migrations, add path infra/**", ""]);
+    expect(r.lines).toEqual([...DEFAULTS.slice(0, 3), { kind: "path", glob: "infra/**" }]);
+    expect(r.out).toContain("Now: Credentials (always) · Deleting files · Force push · path infra/**");
+    expect(r.out).toContain("Saved: Credentials, Deleting files, Force push, path infra/**");
   });
 
-  it("selecting 1 (credentials) cannot remove or duplicate it", async () => {
-    expect(await redLinesStep(scriptedPrompter(["1", "", "n"]))).toEqual(DEFAULTS);
+  it("saying something twice never switches it off", async () => {
+    expect((await step(["add force push", "add force push", ""])).lines).toEqual(DEFAULTS);
+    const off = await step(["remove force push", "remove force push", ""]);
+    expect(off.lines.filter((l) => l.kind === "action" && l.action === "force_push")).toEqual([]);
   });
 
-  it("protected paths are a separate yes/no; an empty line finishes only the paths", async () => {
-    const io = scriptedPrompter(["", "y", "infra/**", "infra/**", "bad\u0001glob", "**/migrations/**", "", "left for the next step"]);
-    expect(await redLinesStep(io)).toEqual([...DEFAULTS, { kind: "path", glob: "infra/**" }, { kind: "path", glob: "**/migrations/**" }]);
-    expect(await io.ask("next")).toBe("left for the next step");
+  it("credentials cannot be removed", async () => {
+    const r = await step(["remove credentials", ""]);
+    expect(r.lines).toEqual(DEFAULTS);
+    expect(r.out).toContain("Credentials are always yours");
   });
 
-  it("re-asks on bad input", async () => {
-    const io = scriptedPrompter(["zzz", "", "n"]);
-    expect(await redLinesStep(io)).toEqual(DEFAULTS);
-    expect(io.out.join("\n")).toMatch(/Didn't understand/);
+  it("re-asks on anything it doesn't understand, and changes nothing", async () => {
+    const r = await step(["3", "remove force push and make coffee", "git status", ""]);
+    expect(r.lines).toEqual(DEFAULTS);
+    expect(r.out.match(/Didn't understand/g)).toHaveLength(3);
+  });
+
+  it("adds and removes a path, and refuses a bad one", () => {
+    const added = editRedLines([], "add path db/schema.sql");
+    expect(added).toEqual({ lines: [CREDENTIAL_LINE, { kind: "path", glob: "db/schema.sql" }] });
+    expect("lines" in added && editRedLines(added.lines, "remove db/schema.sql")).toEqual({ lines: [CREDENTIAL_LINE] });
+    expect(editRedLines([], "add path bad\u0001")).toHaveProperty("error");
+    expect(editRedLines([], "remove path nope")).toHaveProperty("error");
   });
 
   it("a re-run keeps what is set, and --yes asks nothing", async () => {

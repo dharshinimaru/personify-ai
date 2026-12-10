@@ -22,18 +22,17 @@ import { redlinesCommand } from "./redlinesCmd.js";
 import { replayCommand } from "./replayCmd.js";
 import { evalCommand } from "./eval.js";
 import { deepQuizCommand } from "./deepQuiz.js";
-import { quizCases, quizCommand, runQuiz } from "./quiz.js";
+import { quizCommand } from "./quiz.js";
 import { importReviewsCommand } from "./importReviews.js";
-import { loadHistory } from "./history.js";
-import { mcpCommand, offerMcp } from "./mcp.js";
+import { addAgentTool, mcpCommand, offerMcp } from "./mcp.js";
 import { execFileSync } from "node:child_process";
-import type { Store } from "../daemon/store.js";
 import { readlinePrompter } from "./io.js";
 import { confirmRule, listRulesLines } from "./rulesCmd.js";
 import { statusLines } from "./status.js";
 import { experimentCommand, latencyCommand, logCommand, reviewCommand } from "./v3Cmds.js";
 import { trustCommand } from "./trustCmd.js";
 import { switchCommand } from "../ui/switch.js";
+import { hooksInstalled } from "./hooksState.js";
 import { awayCommand, reportCommand } from "./away.js";
 import { clearInbox } from "./inbox.js";
 import { saveUserName, userName } from "../engine/localLlm.js";
@@ -60,6 +59,7 @@ export const DEV_COMMANDS: Record<string, string> = {
   replay: "score your newest past permission prompts with the local model (rules from the older 70% only)",
   "import-reviews": "learn from your pull request reviews: `import-reviews --repo <owner/name>` (read-only, asks first)",
   mcp: "serve `judge` to your agent over stdio, so it can ask what you would do (read-only)",
+  "agent-tool": "give your connected agents that tool (Claude Code is set up for you; shows the lines for the others)",
   model: "the local model that learns your rules: `model` checks it, `model set <name>` changes it",
   rules: "list rules (id, strength, scope, active); `rules confirm <id>` to confirm one",
   trust: "the dial per category (auto / ask / always me): `trust <category> auto|ask|me [--repo <name>]`",
@@ -74,6 +74,8 @@ function usage(commands: Record<string, string> = COMMANDS, head = "usage: perso
   console.log(`${head}\n`);
   for (const [name, desc] of Object.entries(commands)) console.log(`  ${name.padEnd(15)} ${desc}`);
 }
+
+const runClaude = (args: string[]): void => void execFileSync("claude", args, { stdio: "ignore", timeout: 30_000 });
 
 export async function main(argv: string[]): Promise<number> {
   let [command = "help", ...rest] = argv;
@@ -98,9 +100,13 @@ export async function main(argv: string[]): Promise<number> {
       const login = rest.includes("--no-login-item") ? {} : { loginItem: realLoginItem };
       const io = readlinePrompter();
       try {
-        const quiz = async (store: Store, roots: string[]): Promise<void> => void (await runQuiz(store, io, quizCases(store, await loadHistory(env, roots).catch(() => []), roots)));
-        const mcp = (agents: Parameters<typeof offerMcp>[1]): Promise<void> => offerMcp(io, agents, (args) => void execFileSync("claude", args, { stdio: "ignore", timeout: 30_000 }));
-        const r = await runInit({ io, env, yes, quiz, mcp, ...login });
+        const mcp = async (agents: Parameters<typeof offerMcp>[1]): Promise<void> => addAgentTool(io, agents, runClaude);
+        const onInterrupt = (stop: () => Promise<void>): (() => void) => {
+          const handler = (): void => void stop();
+          process.once("SIGINT", handler);
+          return () => void process.off("SIGINT", handler);
+        };
+        const r = await runInit({ io, env, yes, mcp, onInterrupt, exit: (code) => process.exit(code), ...login });
         // Declining at a question is a normal exit; with --yes, not finishing is a failure.
         return yes && !r.completed ? 1 : 0;
       } finally {
@@ -161,6 +167,15 @@ export async function main(argv: string[]): Promise<number> {
     }
     case "mcp":
       return mcpCommand(rest, env);
+    case "agent-tool": {
+      const io = readlinePrompter();
+      try {
+        await offerMcp(io, hooksInstalled(env), runClaude);
+        return 0;
+      } finally {
+        io.close();
+      }
+    }
     case "log": {
       const r = logCommand(rest, env);
       print(r.lines);

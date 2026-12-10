@@ -1,7 +1,7 @@
 /**
- * Step 5: connect. Calls the existing installers (src/daemon/install/*) on the REAL config
- * files, but only after an explicit y/N per agent (default No). Installers back up before
- * modifying and refuse malformed files. Then starts the daemon.
+ * Step 3: connect. Calls the existing installers (src/daemon/install/*) on the REAL config files, only
+ * after one question (Enter = yes; closed input = no). Installers back up before modifying and refuse
+ * malformed files. Then start-at-login and the background service, one line each.
  */
 import { delimiter, join } from "node:path";
 import { accessSync, constants } from "node:fs";
@@ -15,6 +15,8 @@ import type { HookFinding } from "../daemon/install/match.js";
 import type { CliEnv } from "./env.js";
 import type { Prompter } from "./io.js";
 import { enableLoginItem, loginItemSupported, UNSUPPORTED_LINE, type LoginItemDeps } from "./loginItem.js";
+
+export const STEP3 = "Step 3 of 3 · Connect your agents";
 
 export interface AgentTarget {
   agent: AgentName;
@@ -105,8 +107,29 @@ export interface ConnectResult {
   declined: AgentName[];
   failed: InstallOutcome[];
   daemon?: "started" | "already_running" | "failed" | "skipped";
-  /** Start at login: set up, declined, failed, or not asked (unsupported system, or no login deps). */
-  loginItem?: "enabled" | "declined" | "failed" | "unsupported";
+  /** Start at login: set up, failed, or not possible (unsupported system). Absent without login deps. */
+  loginItem?: "enabled" | "failed" | "unsupported";
+}
+
+/** Which of the detected agents to connect: Enter = all, c = choose, n = none. */
+async function chooseAgents(io: Prompter, targets: AgentTarget[]): Promise<AgentTarget[]> {
+  const how = targets.length === 1 ? "it" : targets.length === 2 ? "both" : `all ${targets.length === 3 ? "three" : targets.length}`;
+  for (;;) {
+    const a = (await io.ask(`  ${targets.map((t) => `${t.label} ✓`).join("  ")} found.  Connect ${how}? [Enter = yes · c = choose]`)).toLowerCase();
+    if (a === "" && io.eof()) return [];
+    if (a === "" || a === "y" || a === "yes") return targets;
+    if (a === "n" || a === "no") return [];
+    if (a === "c") break;
+    io.print("  Didn't understand that. Press Enter to connect, c to choose, or n for none.");
+  }
+  for (;;) {
+    const a = (await io.ask('  Which ones? e.g. "claude cursor", or none:')).toLowerCase();
+    if (a === "none" || a === "n" || (a === "" && io.eof())) return [];
+    const words = a.replace(/claude\s+code/g, "claude").split(/[\s,]+/).filter(Boolean);
+    const picked = words.map((w) => targets.find((t) => t.agent === (w === "claude" ? "claude_code" : w)));
+    if (words.length && picked.every(Boolean)) return targets.filter((t) => picked.includes(t));
+    io.print(`  Didn't understand that. Names: ${targets.map((t) => t.agent.replace("_code", "")).join(", ")}, or none.`);
+  }
 }
 
 export async function connectStep(
@@ -121,79 +144,49 @@ export async function connectStep(
 ): Promise<ConnectResult> {
   const result: ConnectResult = { connected: [], declined: [], failed: [] };
   const targets = agentTargets(env, present);
-  io.print("Step 5 of 5 · Connect");
+  io.print(STEP3);
   if (targets.length === 0) {
-    io.print("  No supported agent found (looked for ~/.claude, ~/.cursor, ~/.codex). Nothing to connect.");
+    io.print("  No Claude Code, Cursor or Codex found on this Mac. Install one, then run: personify init");
     result.daemon = "skipped";
     return result;
   }
-  io.print("  Personify will add hooks to:");
-  for (const t of targets) io.print(`    · ${t.label.padEnd(12)} ${tildify(t.path, env.home)}`);
-  io.print("  Your other settings are kept, and each file is backed up first.");
-  io.print();
-  io.print("  Personify sees each permission prompt. For now it only watches.");
-  io.print("  (It also reminds your agent of your rules and red lines, and stops credential access to ask you.)");
-  if (!onPath("personify-hook", pathVar)) {
-    io.print();
-    io.print("  `personify-hook` is not on your PATH, so the hooks can't run yet (your agent keeps working).");
-    io.print('  Fix: export PATH="$(npm prefix -g)/bin:$PATH"   (add that line to your shell profile)');
-  }
-  io.print();
-  let agreed = yes;
-  while (!agreed) {
-    const a = (await io.ask("Add the hooks? [y/n]")).toLowerCase();
-    if (a === "y" || a === "yes") agreed = true;
-    else if (a === "n" || a === "no" || io.eof()) break;
-    else io.print("  Type y to add them, or n to leave your agents as they are.");
-  }
-  if (!agreed) {
-    result.declined.push(...targets.map((t) => t.agent));
-    io.print("  Skipped. Your agent settings were not changed.");
-  }
-  for (const t of agreed ? targets : []) {
+  const chosen = yes ? targets : await chooseAgents(io, targets);
+  result.declined.push(...targets.filter((t) => !chosen.includes(t)).map((t) => t.agent));
+  if (!chosen.length) io.print("  Nothing connected; your agent settings are unchanged. Connect later: personify init");
+  for (const t of chosen) {
     const r = installFor(env, t.agent);
     if (!r.ok) {
       result.failed.push(r);
-      io.print(`  ${t.label}: could not add them (file left untouched): ${r.error}`);
+      io.print(`  ✗ ${t.label}: couldn't connect, your file was left as it was (${r.error}). Fix the file, then run: personify init`);
     } else {
       result.connected.push(t.agent);
-      io.print(`  ${t.label}: ${r.changed ? "added." : "already there."}${r.backupPath ? ` Backup: ${tildify(r.backupPath, env.home)}` : ""}`);
+      io.print(`  ✓ ${t.label} ${r.changed ? "connected" : "was already connected"}${r.backupPath ? `. Old settings saved: ${tildify(r.backupPath, env.home)}` : ""}`);
       if (r.nonstandard) for (const l of nonstandardLines(t.label, r.nonstandard, "kept")) io.print(l);
     }
   }
-
-  io.print();
   if (result.connected.length === 0) {
-    io.print("  No agent connected, so the daemon was not started.");
     result.daemon = "skipped";
     return result;
+  }
+  if (!onPath("personify-hook", pathVar)) {
+    io.print("  ! Your agents can't start Personify yet: it isn't on your PATH. Run, and add to your shell profile:");
+    io.print('    export PATH="$(npm prefix -g)/bin:$PATH"');
   }
   if (login) {
     if (!loginItemSupported(login.platform)) {
       result.loginItem = "unsupported";
       io.print(UNSUPPORTED_LINE);
-    } else if (yes || (await io.confirm("  Start personify when you log in?", true))) {
+    } else {
       const r = enableLoginItem(env, login);
       result.loginItem = r.ok ? "enabled" : "failed";
-      io.print(r.message);
-      // launchd starts the daemon itself; give it a moment so we don't also spawn a second one.
+      io.print(r.ok ? "  ✓ Starts when you log in" : `  ✗ ${r.message.trim()} Try again: personify init`);
+      // launchd starts it itself; give it a moment so we don't also spawn a second one.
       if (r.ok) for (let i = 0; i < 10 && !(await daemon.isUp(env)); i++) await new Promise((res) => setTimeout(res, 300));
-    } else {
-      result.loginItem = "declined";
-      io.print("  Skipped. Personify won't start by itself after a reboot.");
     }
   }
   const d = await daemon.start(env);
-  if (d.alreadyRunning) {
-    result.daemon = "already_running";
-    io.print(`  Daemon already running on 127.0.0.1:${env.port}.`);
-  } else if (d.started) {
-    result.daemon = "started";
-    io.print(`  Daemon started on 127.0.0.1:${env.port}.`);
-  } else {
-    result.daemon = "failed";
-    io.print(`  Could not start the daemon: ${d.error ?? "unknown error"}. Hooks fail open until it runs.`);
-  }
+  result.daemon = d.alreadyRunning ? "already_running" : d.started ? "started" : "failed";
+  if (result.daemon === "failed") io.print(`  ✗ The background service didn't start (${d.error ?? "unknown error"}). Your agents work as usual. Run: personify init`);
+  else io.print("  ✓ Background service running");
   return result;
 }
-

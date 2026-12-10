@@ -1,3 +1,16 @@
+export const AGENT_TOOL_FIX = "personify dev agent-tool";
+
+/** init: Claude Code gets the read-only `judge` tool, with one line either way. */
+export function addAgentTool(io: Prompter, agents: Partial<Record<AgentName, boolean>>, claude: (args: string[]) => void): void {
+  if (!agents.claude_code) return;
+  try {
+    claude(CLAUDE_MCP_ADD);
+    io.print("  ✓ Claude Code can ask what you'd do before it interrupts you (new sessions)");
+  } catch {
+    io.print(`  ✗ Couldn't give Claude Code the tool that asks what you'd do. Run: ${AGENT_TOOL_FIX}`);
+  }
+}
+
 /** `personify mcp [--agent claude_code|cursor|codex]`: serve `judge` over stdio. */
 import { existsSync } from "node:fs";
 import type { Readable, Writable } from "node:stream";

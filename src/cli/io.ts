@@ -15,6 +15,9 @@ export interface Prompter {
   close(): void;
 }
 
+/** How long to let already-typed input arrive before throwing it away. */
+export const FLUSH_MS = 60;
+
 export function readlinePrompter(
   input: NodeJS.ReadableStream = process.stdin,
   output: NodeJS.WritableStream = process.stdout,
@@ -38,7 +41,14 @@ export function readlinePrompter(
       : ended
         ? Promise.resolve(null)
         : new Promise((res) => waiters.push(res));
+  // At a terminal, whatever arrived before the question was shown is not an answer to it: a pasted
+  // block of commands must not walk through the questions. Piped input is a script, so it is kept.
+  const tty = (input as { isTTY?: boolean }).isTTY === true;
   return makePrompter((s) => output.write(s + "\n"), async (q) => {
+    if (tty) {
+      await new Promise((res) => setTimeout(res, FLUSH_MS));
+      lines.length = 0;
+    }
     output.write(q);
     return next();
   }, () => rl.close());

@@ -63,7 +63,7 @@ export const realDaemon: DaemonControl = {
       await sleep(120);
       if (await probeHealth(env.port)) return { started: true };
     }
-    return { started: false, error: "daemon did not answer on 127.0.0.1 in time" };
+    return { started: false, error: "no answer on 127.0.0.1 in time" };
   },
 
   async stop(env) {
