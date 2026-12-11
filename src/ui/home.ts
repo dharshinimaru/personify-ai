@@ -2,7 +2,10 @@
  * `personify`: the home screen, and `personify status` (the same with every kind). Today's calls, how
  * far along each kind is, and at most one warning with the command that fixes it. Read-only.
  */
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { ago } from "./ago.js";
+import { HEARD, lastSeen } from "./visible.js";
 import { realDaemon, type DaemonControl } from "../cli/daemonControl.js";
 import type { CliEnv } from "../cli/env.js";
 import { AGENT_LABEL, hooksInstalled } from "../cli/hooksState.js";
@@ -76,9 +79,50 @@ async function warningFor(env: CliEnv, store: Store, rows: Row[], agents: AgentN
   }
   const gone = was.find((a) => !agents.includes(a));
   if (gone) return { text: `${AGENT_LABEL[gone]} is no longer connected`, fix: "personify init" };
+  const quiet = silence(env, store, agents, deps.now?.() ?? new Date());
+  if (quiet) return quiet;
   const model = await (deps.probe ?? (() => probeLocalLlm({ dir: env.personifyDir })))().catch(() => undefined);
   if (model && model.kind !== "ready") return { text: "The local model isn't answering, so no new rules are written", fix: "personify dev model" };
   return undefined;
+}
+
+const DAY_MS = 86_400_000;
+/** A session file this much newer than the last call means calls aren't arriving. */
+const BEHIND_MS = 10 * 60_000;
+
+/** When Claude Code last wrote any session, from file times alone: nothing is read. */
+function newestSession(env: CliEnv): number {
+  let newest = 0;
+  try {
+    for (const project of readdirSync(env.claudeProjectsDir)) {
+      try {
+        const dir = join(env.claudeProjectsDir, project);
+        for (const f of readdirSync(dir)) if (f.endsWith(".jsonl")) newest = Math.max(newest, statSync(join(dir, f)).mtimeMs);
+      } catch {
+        /* not a folder, or gone */
+      }
+    }
+  } catch {
+    return 0;
+  }
+  return newest;
+}
+
+/** Set up, but nothing is arriving. */
+function silence(env: CliEnv, store: Store, agents: AgentName[], now: Date): Warning | undefined {
+  const t0 = initAt(store);
+  if (t0 === undefined) return undefined;
+  const heard = Math.max(t0, Date.parse(lastSeen(store)?.at ?? "") || 0, Date.parse(store.getKv(HEARD) ?? "") || 0);
+  if (agents.includes("claude_code") && newestSession(env) > heard + BEHIND_MS) return { text: "Claude Code is working but its calls don't arrive", fix: "personify doctor" };
+  if (now.getTime() - heard > DAY_MS) return { text: "Nothing seen in over a day", fix: "personify doctor" };
+  return undefined;
+}
+
+/** "Last active 2 min ago · Claude Code · LifeQuest" */
+function activeLine(store: Store, now: Date): string | undefined {
+  const seen = lastSeen(store);
+  if (seen) return clip(`Last active ${ago(seen.at, now)} · ${AGENT_LABEL[seen.agent]}${seen.repo ? ` · ${seen.repo}` : ""}`, WIDTH);
+  return initAt(store) === undefined ? undefined : "No call seen yet. Start an agent session, then look again.";
 }
 
 const warningLines = (w: Warning, s: Style): string[] => {
@@ -197,7 +241,8 @@ export async function homeLines(env: CliEnv, deps: HomeDeps = {}): Promise<strin
     const on = rows.filter((r) => r.state === "On" && !r.suggests).length;
     const suggesting = rows.filter((r) => r.suggests).length;
     const title = on ? `Personify · Acting for you on ${plural(on, "kind")}` : suggesting ? `Personify · Suggesting on ${plural(suggesting, "kind")}` : "Personify · Learning your judgment";
-    const lines = [header(title, connectedWords(agents), s)];
+    const active = activeLine(store, now);
+    const lines = [...(active ? [s.dim(active)] : []), header(title, connectedWords(agents), s)];
     const warning = await warningFor(env, store, rows, agents, deps);
     if (warning) lines.push(...warningLines(warning, s));
     for (const n of recentNews(store, now).slice(0, 3)) lines.push(...wrapText(`New: ${n}`, "").map((l) => s.green(l)));

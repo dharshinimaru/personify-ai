@@ -1,4 +1,5 @@
 /** `personify disconnect`: take Personify out of agent settings and stop the daemon. Keeps your data. */
+import { removeStatusLine } from "../daemon/install/statusLine.js";
 import { tildify } from "../ingest/privacy/paths.js";
 import { nonstandardLines, uninstallFor } from "./connect.js";
 import { realDaemon, type DaemonControl } from "./daemonControl.js";
@@ -26,6 +27,13 @@ export async function disconnect(env: CliEnv, daemon: DaemonControl = realDaemon
       lines.push(`  ${AGENT_LABEL[agent]}: wasn't connected`);
     }
     if (r.ok && r.removedNonstandard) lines.push(...nonstandardLines(AGENT_LABEL[agent], r.removedNonstandard, "removed"));
+  }
+  try {
+    const line = removeStatusLine(env.claudeSettingsPath, env.personifyDir);
+    if (line === "restored") lines.push("  Your own status line is back.");
+    else if (line === "removed") lines.push("  Status line removed.");
+  } catch {
+    // an unreadable settings file was already reported above
   }
   // Unload the login item first: launchd's KeepAlive would restart a daemon we just stopped.
   if (login) {

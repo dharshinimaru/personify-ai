@@ -15,6 +15,10 @@ import { disconnect } from "./disconnect.js";
 import { makeEnv } from "./env.js";
 import { forgetAll, forgetRepo } from "./forget.js";
 import { forgetCommand } from "./forgetCmd.js";
+import { printStatusLine } from "../statusline/line.js";
+import { statusLineSetup } from "./statusLineCmd.js";
+import { watchCommand } from "./watchCmd.js";
+import { doctorCommand } from "./doctorCmd.js";
 import { inboxLines } from "./inbox.js";
 import { runInit } from "./init.js";
 import { realLoginItem } from "./loginItem.js";
@@ -46,11 +50,14 @@ export const COMMANDS: Record<string, string> = {
   "(nothing)": "home: today, and how far along each kind is",
   init: "set up in 3 steps (--yes takes the recommended choices)",
   log: "what it did, or would have done, and why",
+  watch: "a live line for every call, for a spare terminal tab",
+  doctor: "is it working? checks each part and says how to fix it",
   review: "tell it where it was right or wrong (`review --teach <kind>`: quick examples)",
   why: "the full reason for one call: why <number>",
   "on / off": "let it act for one kind, or stop: on done · off all",
   redlines: "what it will never decide for you",
   settings: "turning on by itself: settings auto-on on|off",
+  statusline: "the line under Claude Code: statusline add | off",
   forget: "drop a rule it learned, for good: forget 3 · forget the bash one",
   pause: "stay out of one repo: pause --repo <path>",
   disconnect: "disconnect your agents (keeps what it learned)",
@@ -122,6 +129,26 @@ export async function main(argv: string[]): Promise<number> {
       } finally {
         io.close();
       }
+    }
+    case "statusline": {
+      if (!rest.length) {
+        await printStatusLine();
+        return 0;
+      }
+      const r = statusLineSetup(rest, env);
+      print(r.lines);
+      return r.code;
+    }
+    case "watch":
+      if (rest.some((a) => a !== "--once")) {
+        console.log("usage: personify watch [--once]");
+        return 1;
+      }
+      return watchCommand(env, { once: rest.includes("--once") });
+    case "doctor": {
+      const r = await doctorCommand(env);
+      print(r.lines);
+      return r.code;
     }
     case "home":
       print(await homeLines(env, { style: styleFor() }));

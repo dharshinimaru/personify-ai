@@ -30,6 +30,8 @@ import { noteAnswered, notifyFirstAnswer } from "./firstAnswer.js";
 import { repoFromCwd } from "../engine/repoScope.js";
 import { armFor } from "../v3/experiment.js";
 import { endSession } from "../v3/log.js";
+import { withUserLine } from "./format/userLine.js";
+import { endLine, HEARD, noteCall, startLine } from "../ui/visible.js";
 import { announceKinds, dailyDigest } from "../ui/notify.js";
 import { ensureInstalled } from "../ui/autoOn.js";
 import { isCapped, reliability, verySure } from "../v3/autonomy.js";
@@ -339,12 +341,44 @@ function notifyAway(store: Store | undefined, deps: HandleDeps, event: AgentEven
   }
 }
 
+/**
+ * What you see on top of the answer: notes that a call arrived (for the status line, `watch` and the home
+ * screen) and adds the session lines. The agent's side of the answer is untouched.
+ */
+function seenAndSaid(req: EventRequest, out: EventResponse, store: Store | undefined, deps: HandleDeps): EventResponse {
+  try {
+    if (!store) return out;
+    const normalize = req.agent === "cursor" ? normalizeCursor : req.agent === "codex" ? normalizeCodex : normalizeClaudeCode;
+    const event = normalize(req.nativeEvent, req.payload);
+    if (!event) return out;
+    const dir = deps.optOutDir ?? personifyHome();
+    const now = deps.now?.() ?? new Date();
+    if (isOptedOut(event.cwd, dir)) {
+      store.setKv(HEARD, now.toISOString());
+      return out;
+    }
+    const repo = repoFromCwd(event.cwd, event.repo).repo;
+    noteCall(store, dir, { at: now.toISOString(), agent: event.agent, ...(repo ? { repo } : {}) }, event.sessionId, now);
+    if (req.agent === "cursor") return out;
+    const compacting = (req.payload as { source?: unknown } | null)?.source === "compact";
+    const line = req.nativeEvent === "SessionStart" && !compacting ? startLine(store, dir) : req.nativeEvent === "Stop" ? endLine(store, dir, event.sessionId) : undefined;
+    return withUserLine(req.nativeEvent, out, line);
+  } catch {
+    return out;
+  }
+}
+
 /** Never throws; any failure yields an allow no-op. */
 export async function handleEvent(
   req: EventRequest,
   store?: Store,
   deps: HandleDeps = {},
 ): Promise<EventResponse> {
+  const out = await answer(req, store, deps);
+  return req && typeof req.nativeEvent === "string" ? seenAndSaid(req, out, store, deps) : out;
+}
+
+async function answer(req: EventRequest, store: Store | undefined, deps: HandleDeps): Promise<EventResponse> {
   try {
     if (req && req.agent === "cursor" && typeof req.nativeEvent === "string") {
       return await handleCursor(req, store, deps);

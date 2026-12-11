@@ -1,0 +1,33 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`the lines you see > words the summary for learning and for on 1`] = `
+[
+  "Personify: checked 23 steps · agreed with you 22 · held 1 · details: personify audit",
+  "Personify: checked 23 steps · would have agreed with you 22 of 23 · held 1 · details: personify audit",
+]
+`;
+
+exports[`watch, doctor and the home line > doctor ticks what works and gives one fix for what doesn't 1`] = `
+[
+  "✗ Claude Code is not connected",
+  "    Fix: personify init",
+  "✗ Your agents can't find Personify on your PATH",
+  "    Fix: export PATH="$(npm prefix -g)/bin:$PATH"",
+  "✗ The background service is not answering",
+  "    Fix: personify init",
+  "✗ The local model isn't answering",
+  "    Fix: personify dev model",
+  "✗ The status line in Claude Code is not set (optional)",
+  "    Fix: personify statusline add",
+  "✗ Last call: never. Start a new agent session, then look again",
+  "    Fix: personify doctor",
+  "",
+  "6 to fix.",
+]
+`;
+
+exports[`watch, doctor and the home line > watch shows each call on one line 1`] = `
+[
+  "hh:mm  Claude Code · LifeQuest  git push --force origin main  → held",
+]
+`;

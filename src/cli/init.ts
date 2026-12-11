@@ -18,6 +18,7 @@ import type { CliEnv } from "./env.js";
 import type { Prompter } from "./io.js";
 import { redLinesStep, withCredentialLine } from "./redlines.js";
 import { persistLearned, scan } from "./scan.js";
+import { offerStatusLine } from "./statusLineCmd.js";
 import { isForgotten } from "../engine/forgotten.js";
 import { disableLoginItem, plistPathFor, type LoginItemDeps } from "./loginItem.js";
 import { proposeTrust, readAgentPermissions } from "./agentSettings.js";
@@ -282,6 +283,7 @@ export async function runInit(deps: InitDeps): Promise<InitResult> {
       };
       const connect = await connectStep(io, env, present, daemon, deps.pathVar, deps.loginItem, yes);
       undo = undefined;
+      if (connect.connected.includes("claude_code")) await offerStatusLine(io, env, yes);
       if (deps.mcp && connect.connected.includes("claude_code")) await deps.mcp({ claude_code: true });
       io.print();
 

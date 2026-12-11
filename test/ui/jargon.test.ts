@@ -5,6 +5,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { installFor } from "../../src/cli/connect.js";
 import type { DaemonControl } from "../../src/cli/daemonControl.js";
 import { disconnect } from "../../src/cli/disconnect.js";
+import { doctorCommand } from "../../src/cli/doctorCmd.js";
+import { offerStatusLine, statusLineSetup } from "../../src/cli/statusLineCmd.js";
+import { watchCommand } from "../../src/cli/watchCmd.js";
 import { forgetAll, forgetRule } from "../../src/cli/forget.js";
 import { errorLines, main } from "../../src/cli/index.js";
 import { runInit } from "../../src/cli/init.js";
@@ -154,6 +157,25 @@ describe("no jargon on any default screen", () => {
       clean(`teach ${ui}`, io.out.join("\n"));
     }
     store.close();
+  });
+
+  it("doctor, the status line and watch", async () => {
+    t = tempHome();
+    mkdirSync(t.env.claudeDir, { recursive: true });
+    clean("doctor", (await doctorCommand(t.env, { daemon, probe: async () => ({ kind: "no_server", url: "u", wanted: "m" }), pathVar: "", now: () => NOW })).lines.join("\n"));
+    for (const [answers, yes] of [[[""], false], [["y"], false], [[], true]] as const) {
+      writeFileSync(t.env.claudeSettingsPath, JSON.stringify({ statusLine: { type: "command", command: "echo x" } }));
+      const io = scriptedPrompter([...answers]);
+      await offerStatusLine(io, t.env, yes);
+      clean("status line offer", io.out.join("\n"));
+    }
+    for (const args of [["add"], ["off"], ["off"], ["x"]]) clean("statusline", statusLineSetup(args, t.env).lines.join("\n"));
+    const store = setUp(t.env);
+    everyCall(store);
+    store.close();
+    const out: string[] = [];
+    await watchCommand(t.env, { once: true, print: (l) => out.push(l), now: NOW });
+    clean("watch", out.join("\n"));
   });
 
   it("on and off, in every state", () => {

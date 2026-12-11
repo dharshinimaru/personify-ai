@@ -45,7 +45,7 @@ function isObject(v: unknown): v is Json {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
-function resolveTarget(settingsPath: string): string {
+export function resolveTarget(settingsPath: string): string {
   try {
     return realpathSync(settingsPath); // keep symlinks intact
   } catch {
@@ -54,7 +54,7 @@ function resolveTarget(settingsPath: string): string {
 }
 
 /** Returns null when the file does not exist; throws on unparseable / non-object. */
-function load(path: string): { root: Json; mode: number } | null {
+export function loadSettings(path: string): { root: Json; mode: number } | null {
   if (!existsSync(path)) return null;
   const text = readFileSync(path, "utf8");
   let parsed: unknown;
@@ -105,7 +105,7 @@ function nonstandardIn(hooks: Json): HookFinding[] {
   return out;
 }
 
-function makeBackup(path: string, mode: number, now: () => Date): string {
+export function makeBackup(path: string, mode: number, now: () => Date): string {
   const stamp = now().toISOString().replace(/[:.]/g, "-");
   let backup = `${path}.personify-backup-${stamp}`;
   for (let i = 1; existsSync(backup); i++) backup = `${path}.personify-backup-${stamp}-${i}`;
@@ -114,7 +114,7 @@ function makeBackup(path: string, mode: number, now: () => Date): string {
   return backup;
 }
 
-function writeAtomic(path: string, root: Json, mode: number): void {
+export function writeAtomic(path: string, root: Json, mode: number): void {
   const dir = dirname(path);
   mkdirSync(dir, { recursive: true });
   const tmp = join(dir, `.${basename(path)}.personify-tmp-${process.pid}-${Date.now()}`);
@@ -140,7 +140,7 @@ export function installClaudeCodeHooks(
   const now = opts.now ?? (() => new Date());
   const path = resolveTarget(settingsPath);
 
-  const loaded = load(path);
+  const loaded = loadSettings(path);
   const root: Json = loaded?.root ?? {};
   const mode = loaded?.mode ?? 0o600;
 
@@ -180,7 +180,7 @@ export function installClaudeCodeHooks(
 /** Removes every entry containing `personify-hook`, hand-edited ones included, and reports those. */
 export function uninstallClaudeCodeHooks(settingsPath: string): { changed: boolean; backupPath?: string; removedNonstandard?: HookFinding[] } {
   const path = resolveTarget(settingsPath);
-  const loaded = load(path);
+  const loaded = loadSettings(path);
   if (!loaded) return { changed: false };
   const { root, mode } = loaded;
   const hooks = getHooks(root, path);
@@ -217,7 +217,7 @@ export function uninstallClaudeCodeHooks(settingsPath: string): { changed: boole
 
 export function isInstalled(settingsPath: string): boolean {
   const path = resolveTarget(settingsPath);
-  const loaded = load(path);
+  const loaded = loadSettings(path);
   if (!loaded) return false;
   const hooks = getHooks(loaded.root, path);
   if (!hooks) return false;

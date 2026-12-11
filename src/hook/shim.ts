@@ -79,6 +79,15 @@ async function readStdin(): Promise<string> {
 
 async function main(): Promise<void> {
   const [agent = "", nativeEvent = ""] = process.argv.slice(2);
+  // `personify-hook statusline`: Claude Code's status line, read from a file so it is quick.
+  if (agent === "statusline") {
+    try {
+      await (await import("../statusline/line.js")).printStatusLine();
+    } catch {
+      /* print nothing */
+    }
+    process.exit(0);
+  }
   let out: EventResponse = FAIL_OPEN;
   try {
     out = await runShim(agent, nativeEvent, await readStdin());
