@@ -65,6 +65,8 @@ export interface V3Record {
   arm?: "on" | "off";
   /** The user's verdict on this call (`personify review`). */
   verdict?: "right" | "wrong";
+  /** When you answered a review card about it. */
+  reviewedAt?: string;
   /** What they would have done instead, in their words (redacted). */
   alt?: string;
   /** The short number `log`, `why` and `review` show; given the first time it is listed. */

@@ -65,6 +65,7 @@ export function saveTaught(store: Pick<Store, "upsertV3" | "setKv">, card: Card,
     pCheck: card.pCheck,
     unsure: card.unsure,
     features: { ...card.record.features, taught: 1 },
+    reviewedAt: now.toISOString(),
     verdict: (card.pCheck >= 0.5) === (choice === OPT_CHECK) ? "right" : "wrong",
   };
   store.upsertV3(next);

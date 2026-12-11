@@ -40,6 +40,7 @@ export function applyReview(store: Pick<Store, "upsertV3" | "setKv">, r: V3Recor
     weight: SOURCE_WEIGHT.review,
     choice,
     verdict,
+    reviewedAt: new Date().toISOString(),
     ...(verdict === "wrong" && alt?.text ? { alt: redactSummary(alt.text, 120) } : {}),
   };
   store.upsertV3(next);
