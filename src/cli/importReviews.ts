@@ -17,6 +17,7 @@ import { candidateRules, reviewRecords, type ApiComment, type ApiFile, type ApiR
 import { USER_ID } from "./init.js";
 import type { CliEnv } from "./env.js";
 import type { Prompter } from "./io.js";
+import { isForgotten } from "../engine/forgotten.js";
 
 /** Runs `gh api` for one path and returns the parsed JSON. */
 export type GhGet = (path: string) => unknown;
@@ -85,7 +86,7 @@ export function saveReviews(store: Store, repo: string, mine: ReviewRecord[], fo
   let rules = 0;
   for (const c of candidateRules(mine)) {
     const id = createHash("sha1").update(`review-rule:${repo}:${c.text.toLowerCase()}`).digest("hex");
-    if (existing.has(id)) continue;
+    if (existing.has(id) || isForgotten(store, { id, text: c.text, scope: { kind: "repo", repo: folder } })) continue;
     const type = classify(c.text);
     store.upsertRule({
       id,

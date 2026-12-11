@@ -15,6 +15,7 @@ import type { CliEnv } from "./env.js";
 import { summaryFile } from "../v3/log.js";
 import type { Prompter } from "./io.js";
 import { matchRules } from "./rulesCmd.js";
+import { FORGOTTEN_KEY, rememberForgotten, type Forgotten } from "../engine/forgotten.js";
 import type { LoginItemDeps } from "./loginItem.js";
 import { disconnect } from "./disconnect.js";
 import { realDaemon, type DaemonControl } from "./daemonControl.js";
@@ -88,6 +89,10 @@ export function forgetRule(env: CliEnv, idOrPrefix: string): { lines: string[]; 
   if (matches.length !== 1) {
     return { lines: [matches.length === 0 ? `  No rule matches "${idOrPrefix}".` : `  "${idOrPrefix}" matches ${matches.length} rules; use more characters.`], ok: false };
   }
+  // Noted first, so a re-run of init can't bring it back.
+  const notes = openStore(env.dbPath);
+  rememberForgotten(notes, matches[0]!);
+  notes.close();
   // The Store interface has no delete; remove the row directly (schema: rules.id).
   const db = new Database(env.dbPath);
   try {
@@ -95,7 +100,7 @@ export function forgetRule(env: CliEnv, idOrPrefix: string): { lines: string[]; 
   } finally {
     db.close();
   }
-  return { lines: [`  Deleted rule: ${matches[0]!.text}`], ok: true };
+  return { lines: [`  Deleted rule: ${matches[0]!.text}`, `  It stays deleted. To undo: personify rules restore ${matches[0]!.id.slice(0, 8)}`], ok: true };
 }
 
 export interface ForgetRepoResult {
@@ -166,6 +171,14 @@ export async function forgetRepo(env: CliEnv, io: Prompter, repo: string, opts: 
         if (row) {
           const kept = (JSON.parse(row.value) as { repo?: string }[]).filter((r) => r.repo !== repo);
           db.prepare("UPDATE kv SET value = ? WHERE key = 'agent_never'").run(JSON.stringify(kept));
+        }
+      }
+      if (tables.has("kv")) {
+        // Rules you deleted earlier stay deleted, but this repo's wording of them goes.
+        const row = db.prepare("SELECT value FROM kv WHERE key = ?").get(FORGOTTEN_KEY) as { value: string } | undefined;
+        if (row) {
+          const list = (JSON.parse(row.value) as Forgotten[]).map(({ rule, ...f }) => (rule && !ruleBelongsToRepo(rule.scope, repo) ? { ...f, rule } : f));
+          db.prepare("UPDATE kv SET value = ? WHERE key = ?").run(JSON.stringify(list), FORGOTTEN_KEY);
         }
       }
       const del = db.prepare("DELETE FROM rules WHERE id = ?");

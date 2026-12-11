@@ -18,6 +18,7 @@ import type { CliEnv } from "./env.js";
 import type { Prompter } from "./io.js";
 import { redLinesStep, withCredentialLine } from "./redlines.js";
 import { persistLearned, scan } from "./scan.js";
+import { isForgotten } from "../engine/forgotten.js";
 import { disableLoginItem, plistPathFor, type LoginItemDeps } from "./loginItem.js";
 import { proposeTrust, readAgentPermissions } from "./agentSettings.js";
 import { applyTrust } from "./trustCmd.js";
@@ -239,6 +240,8 @@ export async function runInit(deps: InitDeps): Promise<InitResult> {
 
     const store = (deps.openStore ?? openStore)(env.dbPath);
     try {
+      // What you deleted before isn't learned again, and isn't counted as learned.
+      scanned.rules = scanned.rules.filter((r) => !isForgotten(store, r));
       persistLearned(store, scanned.decisions, scanned.rules);
       ensureShadowMode(store);
       const existing = store.getSettings(USER_ID);

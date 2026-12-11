@@ -10,6 +10,7 @@ import { redactSummary } from "../ingest/decisions.js";
 import { isOwnWorktreeRepo } from "../ingest/claudeTranscripts.js";
 import { isRewrite, MIN_REWRITES_FOR_RULE, pathOfProposed, pathPattern } from "../ingest/rewrites.js";
 import { LOCAL_MODEL, parseJsonLoose, type LlmClient } from "./llm.js";
+import { jaccard, tokens } from "./ruleWords.js";
 
 const MAX_CLUSTER = 40; // decisions sent per LLM call (most recent)
 const MAX_RULES_PER_CLUSTER = 8;
@@ -368,27 +369,7 @@ export async function extractRules(
 
 export const MAX_RULES = 15;
 
-const SYNONYMS: Record<string, string> = {
-  confirm: "ask", check: "ask", verify: "ask", prompt: "ask", delet: "delete", remov: "delete", rm: "delete", erase: "delete",
-};
-const STOP = new Set(["a", "an", "the", "to", "of", "for", "before", "first", "any", "all", "on", "in", "with", "and", "or", "is", "be", "it", "that", "this", "when", "you", "user", "me", "my"]);
-
-function tokens(text: string): Set<string> {
-  const out = new Set<string>();
-  for (const raw of text.toLowerCase().split(/[^a-z0-9]+/)) {
-    if (!raw || STOP.has(raw)) continue;
-    const stem = raw.replace(/(?:ing|ed|es|s)$/, "");
-    out.add(SYNONYMS[stem] ?? SYNONYMS[raw] ?? stem);
-  }
-  return out;
-}
-
-function similar(a: Set<string>, b: Set<string>): boolean {
-  if (a.size === 0 || b.size === 0) return false;
-  let inter = 0;
-  for (const t of a) if (b.has(t)) inter++;
-  return inter / (a.size + b.size - inter) >= 0.7;
-}
+const similar = (a: Set<string>, b: Set<string>): boolean => jaccard(a, b) >= 0.7;
 
 const scopeKeyOf = (r: Rule): string => (r.scope.kind === "global" ? "global" : JSON.stringify(r.scope));
 

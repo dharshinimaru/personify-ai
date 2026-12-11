@@ -11,6 +11,7 @@ import { loadRecords, OPT_CHECK, OPT_PROCEED, SOURCE_WEIGHT, type V3Record } fro
 import type { DecisionKind } from "./taxonomy.js";
 import { labelOfKind } from "../ui/words.js";
 import { kindAsType } from "./trust.js";
+import { isForgotten } from "../engine/forgotten.js";
 
 /** Bumped on every review so a running daemon rebuilds its model. */
 export const REVIEW_STAMP = "v3_review_stamp";
@@ -59,7 +60,7 @@ const GENERIC: Record<string, (kind: DecisionKind) => string> = {
 };
 
 /** The same correction (kind, repo, what you'd have done) RULE_AFTER times, with no rule for it yet. */
-export function candidateRule(store: Pick<Store, "listV3" | "listRules">, r: V3Record, now = new Date()): Rule | undefined {
+export function candidateRule(store: Pick<Store, "listV3" | "listRules" | "getKv">, r: V3Record, now = new Date()): Rule | undefined {
   if (r.verdict !== "wrong" || !r.alt) return undefined;
   const same = store.listV3({ kind: r.kind, source: "review" }).filter((x) => x.verdict === "wrong" && x.alt && norm(x.alt) === norm(r.alt!) && x.repo === r.repo);
   if (same.length < RULE_AFTER) return undefined;
@@ -67,11 +68,14 @@ export function candidateRule(store: Pick<Store, "listV3" | "listRules">, r: V3R
   if (store.listRules().some((x) => x.id === id)) return undefined;
   const generic = GENERIC[norm(r.alt)];
   const text = generic ? generic(r.kind) : `For ${plain(r.kind)}: ${r.alt}`;
+  const scope = r.repo ? { kind: "repo" as const, repo: r.repo } : { kind: "global" as const };
+  // You deleted this one before: don't offer it again.
+  if (isForgotten(store, { id, text, scope })) return undefined;
   return {
     id,
     text,
     decisionType: kindAsType(r.kind),
-    scope: r.repo ? { kind: "repo", repo: r.repo } : { kind: "global" },
+    scope,
     timesSeen: same.length,
     strength: r.repo ? "repo_specific" : "weak",
     lastSeen: now.toISOString(),

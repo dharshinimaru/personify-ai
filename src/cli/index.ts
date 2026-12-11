@@ -27,7 +27,7 @@ import { importReviewsCommand } from "./importReviews.js";
 import { addAgentTool, mcpCommand, offerMcp } from "./mcp.js";
 import { execFileSync } from "node:child_process";
 import { readlinePrompter } from "./io.js";
-import { confirmRule, listRulesLines } from "./rulesCmd.js";
+import { confirmRule, forgottenRulesLines, listRulesLines, restoreRule } from "./rulesCmd.js";
 import { statusLines } from "./status.js";
 import { homeLines } from "../ui/home.js";
 import { styleFor } from "../ui/style.js";
@@ -137,8 +137,17 @@ export async function main(argv: string[]): Promise<number> {
         print(r.lines);
         return r.ok ? 0 : 1;
       }
+      if (rest[0] === "restore") {
+        const r = restoreRule(env, rest[1] ?? "");
+        print(r.lines);
+        return r.ok ? 0 : 1;
+      }
+      if (rest.length === 1 && rest[0] === "--forgotten") {
+        print(["personify rules --forgotten", "", ...forgottenRulesLines(env)]);
+        return 0;
+      }
       if (rest.length > 0) {
-        console.log("usage: personify rules [confirm <id>]");
+        console.log("usage: personify rules [--forgotten | restore <id> | confirm <id>]");
         return 1;
       }
       print(["personify rules", "", ...listRulesLines(env)]);

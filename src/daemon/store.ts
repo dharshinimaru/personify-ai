@@ -28,6 +28,7 @@ import type {
 
 import type { ExtraLabel, LabelSource, WorkRecord } from "../engine/behaviour/workTypes.js";
 import type { V3Record, V3Source } from "../v3/record.js";
+import { isForgotten, unforget } from "../engine/forgotten.js";
 
 export const SCHEMA_VERSION = 6;
 
@@ -606,6 +607,9 @@ export function openStore(dbPath?: string): Store {
     },
 
     upsertRule(r) {
+      // A rule you deleted is never learned back; saying it yourself puts it back.
+      if (r.confirmedByUser) unforget(this, r);
+      else if (isForgotten(this, r)) return;
       q.upsertRule.run({
         id: r.id,
         decision_type: r.decisionType,
