@@ -74,7 +74,7 @@ export function writeCache(dir: string, cache: StatusCache): void {
 export function startLine(store: Store, dir: string): string | undefined {
   if (initAt(store) === undefined) return undefined;
   const { on, suggesting } = modes(store, dir);
-  const doing = on ? `on for ${plural(on, "kind")}` : suggesting ? `suggesting on ${plural(suggesting, "kind")}` : "learning how you decide";
+  const doing = [on ? `on for ${plural(on, "kind")}` : "", suggesting ? `suggesting on ${plural(suggesting, "kind")}` : ""].filter(Boolean).join(", ") || "learning how you decide";
   const lines = store.getSettings()?.redLines.length ?? 0;
   return `Personify is on for this session: ${doing} · ${plural(lines, "red line")} active.`;
 }
