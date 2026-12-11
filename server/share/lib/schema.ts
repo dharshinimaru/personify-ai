@@ -2,8 +2,12 @@
  * Everything that may ever leave the machine, and nothing else.
  *
  * Every string in a payload is either from a closed list in this file or matches a strict pattern (a
- * random id, a salted hash, a date, a version, a public model name). There is no free-text field, so
- * code, prompts, paths and names have nowhere to go. `validatePayload` rejects unknown keys.
+ * random id, a salted hash, a date, a version, a public model name), so code, prompts, paths and names
+ * have nowhere to go. `validatePayload` rejects unknown keys.
+ *
+ * The one exception is `words`: the person's own short explanation, accepted only when the payload says
+ * they separately agreed to send it (`textConsent`), scrubbed before it gets here (share/scrub.ts) and
+ * refused if anything address-, path- or code-like is still in it.
  *
  * This file imports nothing on purpose: server/share/lib/schema.ts is a copy of it (a test keeps them
  * equal), so the client and the collection endpoint check the same thing.
@@ -12,6 +16,9 @@
 export const SCHEMA_VERSION = 1;
 /** Bump when what is collected changes. */
 export const CONSENT_VERSION = 1;
+/** The second yes, for their own words. */
+export const TEXT_CONSENT_VERSION = 1;
+export const MAX_WORDS = 200;
 export const MAX_PAYLOAD_BYTES = 1_000_000;
 
 export const AGENTS = ["claude_code", "cursor", "codex"] as const;
@@ -36,11 +43,27 @@ export const EVENTS = ["session_start", "prompt_submit", "pre_tool", "post_tool"
 export const ERROR_CODES = ["engine_timeout", "engine_error", "engine_invalid", "permission_path", "record_hook", "hourly_check", "background_check", "share_send"] as const;
 export const SOURCES = ["call", "permission", "turn"] as const;
 export const GUESSES = ["proceed", "check"] as const;
-export const OUTCOMES = ["approved", "rejected", "kept", "changed", "reverted"] as const;
+export const OUTCOMES = ["approved", "rejected", "kept", "changed", "reverted", "depends", "unanswered"] as const;
 export const REVIEWS = ["right", "wrong"] as const;
 export const TOOLS = ["Bash", "Shell", "Edit", "Write", "MultiEdit", "NotebookEdit", "Read", "Grep", "Glob", "LS", "apply_patch", "Stop", "AskUserQuestion", "ExitPlanMode", "Task", "Agent", "WebFetch", "WebSearch", "mcp", "other", "none"] as const;
 export const COUNT_BUCKETS = ["0", "1", "2-3", "4-9", "10+"] as const;
 export const LINE_BUCKETS = ["0", "1-10", "11-50", "51-200", "201-1000", "1000+"] as const;
+export const STEP_BUCKETS = ["0", "1-5", "6-20", "21-50", "51+"] as const;
+export const MINUTE_BUCKETS = ["0", "1-5", "6-30", "31-120", "121+"] as const;
+
+// The decision record's closed lists (the same as src/persona/types.ts; a test keeps them equal).
+export const TASK_TYPES = ["fix", "feature", "refactor", "test", "docs", "research", "other"] as const;
+export const LANGUAGES = ["typescript", "javascript", "python", "go", "rust", "ruby", "php", "java", "swift", "other", "unknown"] as const;
+export const FRAMEWORKS = ["next", "react", "vue", "svelte", "angular", "nestjs", "express", "fastify", "django", "flask", "fastapi", "rails", "laravel", "spring", "none"] as const;
+export const REPO_STAGES = ["prototype", "production", "unknown"] as const;
+export const FAMILIES = ["permission", "scope", "done", "approach"] as const;
+/** "own" = an approach the agent worded itself (its words are never sent); "other" = a different one. */
+export const OPTIONS = ["proceed", "ask", "deny", "as_asked", "smaller", "bigger", "hand_off", "verify_first", "keep_going", "extend", "new", "refactor_first", "own", "other"] as const;
+export const PACES = ["immediate", "hesitated"] as const;
+export const FIRM_WORDS = ["never", "always", "for_now"] as const;
+export const COND_FEATURES = ["tests", "stage", "size", "deadline", "away"] as const;
+export const LATER = ["kept", "edited", "reverted", "deleted"] as const;
+export const LATER_BY = ["user", "agent", "both"] as const;
 
 // ─── command shapes: a fixed vocabulary ─────────────────────────────
 
@@ -204,6 +227,48 @@ export interface Features {
   rename?: boolean;
 }
 
+export interface SharedSituation {
+  taskType: (typeof TASK_TYPES)[number];
+  language: (typeof LANGUAGES)[number];
+  framework: (typeof FRAMEWORKS)[number];
+  stage: (typeof REPO_STAGES)[number];
+  step: (typeof STEP_BUCKETS)[number];
+  minutes: (typeof MINUTE_BUCKETS)[number];
+  filesChanged: (typeof COUNT_BUCKETS)[number];
+  testsRun: boolean;
+  testsExist?: boolean;
+  pendingFiles: (typeof COUNT_BUCKETS)[number];
+  pendingLines: (typeof LINE_BUCKETS)[number];
+  away: boolean;
+  deadline: boolean;
+}
+
+export interface SharedChoices {
+  family: (typeof FAMILIES)[number];
+  agent: (typeof OPTIONS)[number];
+  person: (typeof OPTIONS)[number] | null;
+}
+
+export interface SharedStrength {
+  pace?: (typeof PACES)[number];
+  words?: (typeof FIRM_WORDS)[number];
+  repeats?: (typeof COUNT_BUCKETS)[number];
+}
+
+export interface SharedLater {
+  status: (typeof LATER)[number];
+  by?: (typeof LATER_BY)[number];
+  lines: (typeof LINE_BUCKETS)[number];
+  kept: (typeof LINE_BUCKETS)[number];
+  userCommits: (typeof COUNT_BUCKETS)[number];
+  agentCommits: (typeof COUNT_BUCKETS)[number];
+}
+
+export interface Words {
+  reason?: string;
+  condition?: string;
+}
+
 export interface Example {
   id: string;
   date: string;
@@ -220,10 +285,19 @@ export interface Example {
   confidence: number | null;
   outcome: (typeof OUTCOMES)[number];
   review: (typeof REVIEWS)[number] | null;
+  situation?: SharedSituation;
+  choices?: SharedChoices;
+  strength?: SharedStrength;
+  conditions?: (typeof COND_FEATURES)[number][];
+  later?: SharedLater;
+  overridden?: boolean;
+  /** Only with `textConsent`. */
+  words?: Words;
 }
 
 export interface Payload {
   schema: number;
+  textConsent?: boolean;
   install: Install;
   days: Day[];
   examples: Example[];
@@ -312,6 +386,33 @@ const features = object(
   ["files", "folders", "newFiles", "lines", "pastCases", "newDependency", "ranAfterEdit", "uncommitted", "todoLeft", "docsMissing", "rename"],
 );
 
+/** Short plain text with nothing address-, path- or code-like left in it. */
+const words: Check = (v, at) =>
+  typeof v === "string" && v.length > 0 && v.length <= MAX_WORDS && !/[@\\/`{}=;|$_\n\r]/.test(v) && !/\d{5}/.test(v) && !/\p{L}\.\p{L}{2}/u.test(v) ? null : `${at}: not plain scrubbed text`;
+
+const situation = object(
+  {
+    taskType: oneOf(TASK_TYPES),
+    language: oneOf(LANGUAGES),
+    framework: oneOf(FRAMEWORKS),
+    stage: oneOf(REPO_STAGES),
+    step: oneOf(STEP_BUCKETS),
+    minutes: oneOf(MINUTE_BUCKETS),
+    filesChanged: oneOf(COUNT_BUCKETS),
+    testsRun: bool,
+    testsExist: bool,
+    pendingFiles: oneOf(COUNT_BUCKETS),
+    pendingLines: oneOf(LINE_BUCKETS),
+    away: bool,
+    deadline: bool,
+  },
+  ["testsExist"],
+);
+const choices = object({ family: oneOf(FAMILIES), agent: oneOf(OPTIONS), person: nullable(oneOf(OPTIONS)) });
+const strength = object({ pace: oneOf(PACES), words: oneOf(FIRM_WORDS), repeats: oneOf(COUNT_BUCKETS) }, ["pace", "words", "repeats"]);
+const later = object({ status: oneOf(LATER), by: oneOf(LATER_BY), lines: oneOf(LINE_BUCKETS), kept: oneOf(LINE_BUCKETS), userCommits: oneOf(COUNT_BUCKETS), agentCommits: oneOf(COUNT_BUCKETS) }, ["by"]);
+const said = object({ reason: words, condition: words }, ["reason", "condition"]);
+
 const example = object({
   id: matches(HASH),
   date: matches(DATE),
@@ -326,19 +427,37 @@ const example = object({
   confidence: nullable(num(1)),
   outcome: oneOf(OUTCOMES),
   review: nullable(oneOf(REVIEWS)),
-});
+  situation,
+  choices,
+  strength,
+  conditions: list(oneOf(COND_FEATURES), COND_FEATURES.length),
+  later,
+  overridden: bool,
+  words: said,
+}, ["situation", "choices", "strength", "conditions", "later", "overridden", "words"]);
 
 export const MAX_DAYS = 62;
 export const MAX_EXAMPLES = 5000;
 
-const payload = object({
+const payload = object(
+  {
   schema: (v, at) => (v === SCHEMA_VERSION ? null : `${at}: unknown version`),
+  textConsent: bool,
   install,
   days: list(day, MAX_DAYS),
   examples: list(example, MAX_EXAMPLES),
-});
+  },
+  ["textConsent"],
+);
 
 /** null when the payload is exactly what is allowed, else where it isn't (never the offending value). */
-export const validatePayload = (v: unknown): string | null => payload(v, "payload");
+export const validatePayload = (v: unknown): string | null => {
+  const bad = payload(v, "payload");
+  if (bad) return bad;
+  const p = v as Payload;
+  // Their words travel only with the second yes.
+  const at = p.textConsent === true ? -1 : p.examples.findIndex((e) => e.words !== undefined);
+  return at < 0 ? null : `payload.examples[${at}].words: not agreed to`;
+};
 export const validateDay = (v: unknown): string | null => day(v, "day");
 export const validateExample = (v: unknown): string | null => example(v, "example");

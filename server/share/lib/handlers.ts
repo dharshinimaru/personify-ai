@@ -67,7 +67,8 @@ export function makeIngest(db: Db) {
     const body = await readJson(req);
     const bad = validatePayload(body);
     if (bad) throw new Refused(422, bad);
-    const { install, days, examples } = body as Payload;
+    // Validation has already refused any words that came without the second consent.
+    const { install, days, examples, textConsent } = body as Payload;
     return db.transaction(async (query) => {
       const gone = await query("select 1 from deleted_installs where install_id = $1", [install.id]);
       if (gone.rows.length) return reply(410, { error: "deleted" });
@@ -83,6 +84,7 @@ export function makeIngest(db: Db) {
         [install.id, install.version, install.os, install.osMajor, install.nodeMajor, JSON.stringify(install.agents), install.model, install.daysSinceInstall, install.consentVersion],
       );
       if (Number(rows[0]!.window_count) > RATE_LIMIT) return reply(429, { error: "too many requests" });
+      await query("update installs set text_consent = $2 where install_id = $1", [install.id, textConsent === true]);
       // A day or an example sent again replaces what was there, so a retry never counts twice.
       for (const d of days)
         await query(
@@ -91,13 +93,26 @@ export function makeIngest(db: Db) {
           [install.id, d.date, JSON.stringify(d)],
         );
       if (examples.length) {
-        const unique = [...new Map(examples.map((e) => [e.id, e])).values()];
+        const latest = [...new Map(examples.map((e) => [e.id, e])).values()];
+        // Words are kept apart, so everything else can be read without them.
+        const unique = latest.map(({ words: _w, ...e }) => e);
         await query(
           `insert into examples (install_id, example_id, day, data)
            select $1, x->>'id', (x->>'date')::date, x from jsonb_array_elements($2::jsonb) as x
            on conflict (install_id, example_id) do update set data = excluded.data, day = excluded.day, updated_at = now()`,
           [install.id, JSON.stringify(unique)],
         );
+        if (textConsent === true) {
+          // An example sent again says what its words are now, including none.
+          await query("delete from example_words where install_id = $1 and example_id in (select jsonb_array_elements_text($2::jsonb))", [install.id, JSON.stringify(latest.map((e) => e.id))]);
+          const worded = latest.flatMap((e) => (e.words ? [{ id: e.id, ...e.words }] : []));
+          if (worded.length)
+            await query(
+              `insert into example_words (install_id, example_id, reason, condition)
+               select $1, x->>'id', x->>'reason', x->>'condition' from jsonb_array_elements($2::jsonb) as x`,
+              [install.id, JSON.stringify(worded)],
+            );
+        }
       }
       return reply(200, { ok: true });
     });

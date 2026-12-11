@@ -87,13 +87,13 @@ At setup it reads the permission lists you already gave Claude Code, Cursor and 
    export PATH="$HOME/.npm-global/bin:$PATH"
    ```
 
-3. **Set it up.** Three steps: learn from your past sessions, red lines, connect your agents. Then one question: share usage numbers and redacted examples to help improve Personify? Pick with the arrow keys; Enter takes the highlighted answer, which is the recommended one (**Yes** for sharing). Nothing is read before you answer, and no agent setting is changed before you say yes.
+3. **Set it up.** Three steps: learn from your past sessions, red lines, connect your agents. Then one question: share usage numbers and redacted examples to help improve Personify? If you say yes, a second, separate one: also share your short explanations, your own words when you say why? Those are scrubbed on your Mac first (code, names, paths, addresses and secrets come out, and a text that loses more than 30% is not sent at all). Pick with the arrow keys; Enter takes the highlighted answer, which is the recommended one (**Yes** for both). Nothing is read before you answer, and no agent setting is changed before you say yes.
 
    ```bash
    personify init
    ```
 
-   `personify init --yes` takes the recommended choices without asking: every repo with history, the default red lines, every agent it finds, **and sharing (yes)**. To set up without sharing, run `PERSONIFY_NO_SHARE=1 personify init --yes`, or `personify share off` afterwards. It still prints what it reads and what it did, and on macOS it starts itself at login (`--no-login-item` skips that).
+   `personify init --yes` takes the recommended choices without asking: every repo with history, the default red lines, every agent it finds, **and sharing (yes, including your scrubbed explanations)**. To set up without sharing, run `PERSONIFY_NO_SHARE=1 personify init --yes`, or `personify share off` afterwards. It still prints what it reads and what it did, and on macOS it starts itself at login (`--no-login-item` skips that).
 
 4. **Let it earn your trust.** It starts by only learning and acts on nothing. See its progress anytime.
 
@@ -130,7 +130,7 @@ When Personify is unsure, it asks. When its daemon or model is down, hooks step 
 
 - Everything lives under `~/.personify`. The daemon listens on `127.0.0.1` only.
 - The model runs locally through Ollama.
-- Nothing is uploaded unless you say yes to sharing; see exactly what's sent with `personify share --preview`. What is collected and what never is: [PRIVACY.md](PRIVACY.md). `personify share off` stops it, `personify share --delete` removes what was sent. It is also off when `PERSONIFY_NO_SHARE=1`, `DO_NOT_TRACK=1` or `CI` is set.
+- Nothing is uploaded unless you say yes to sharing; see exactly what's sent with `personify share --preview`. What you type when it asks why is a second, separate yes: without it your words stay on your Mac, and with it they are scrubbed there before they are sent (`personify share text on|off`). What is collected and what never is: [PRIVACY.md](PRIVACY.md). `personify share off` stops it, `personify share --delete` removes what was sent. It is also off when `PERSONIFY_NO_SHARE=1`, `DO_NOT_TRACK=1` or `CI` is set.
 - It keeps short, redacted decision records and rules, never raw code or raw prompt text.
 - Each session's audit is saved under `~/.personify/sessions/`, redacted: at most the first line of your task, never code.
 - It never reads `.env*` files, credentials, keys, `~/.ssh`, `~/.aws`, agent auth files, shell history or browser data.
@@ -150,7 +150,7 @@ When Personify is unsure, it asks. When its daemon or model is down, hooks step 
 | `personify why <number>` | The full reason for one call |
 | `personify on <kind>` / `off <kind>` | Let it act for one kind, or stop (`all` works) |
 | `personify redlines` | View and change red lines |
-| `personify share` | `share on` / `off` / `status` / `--preview` / `--delete`: the opt-in usage numbers and redacted examples |
+| `personify share` | `share on` / `off` / `status` / `text on` / `text off` / `--preview` / `--delete`: the opt-in usage numbers, redacted examples and, if you also say yes, your scrubbed explanations |
 | `personify forget` | Drop a rule it learned, for good: a number or a few words |
 | `personify settings` | `settings auto-on off`: kinds wait for you instead of turning on |
 | `personify statusline add` / `off` | The one-line status under Claude Code |

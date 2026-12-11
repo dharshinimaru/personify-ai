@@ -63,7 +63,7 @@ export const COMMANDS: Record<string, string> = {
   why: "the full reason for one call: why <number>",
   "on / off": "let it act for one kind, or stop: on done · off all",
   redlines: "what it will never decide for you",
-  share: "send usage numbers and redacted examples: share on | off | status | --preview | --delete",
+  share: "send usage numbers and redacted examples: share on | off | status | text on/off | --preview | --delete",
   settings: "turning on by itself: settings auto-on on|off",
   statusline: "the line under Claude Code: statusline add | off",
   forget: "drop a rule it learned, for good: forget 3 · forget the bash one",

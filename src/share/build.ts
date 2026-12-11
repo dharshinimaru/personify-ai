@@ -5,7 +5,7 @@
  */
 import { createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { release } from "node:os";
+import { hostname, release, userInfo } from "node:os";
 import { basename } from "node:path";
 import type { CliEnv } from "../cli/env.js";
 import { hooksInstalled } from "../cli/hooksState.js";
@@ -14,7 +14,7 @@ import { isUserDecision, readRecords, wouldAnswer, type PermissionRecord } from 
 import { readPausedRepos } from "../daemon/optOut.js";
 import type { Store } from "../daemon/store.js";
 import type { WorkRecord } from "../engine/behaviour/workTypes.js";
-import { resolveLocalLlmConfig } from "../engine/localLlm.js";
+import { resolveLocalLlmConfig, userName } from "../engine/localLlm.js";
 import type { AgentName } from "../shared/schema.js";
 import { actOf, isCall, type Act } from "../ui/actions.js";
 import { kindRows } from "../ui/kinds.js";
@@ -35,6 +35,7 @@ import {
   MAX_EXAMPLES,
   MAX_PAYLOAD_BYTES,
   MODEL,
+  OPTIONS,
   SCHEMA_VERSION,
   TOOLS,
   validateDay,
@@ -50,7 +51,8 @@ import {
   type Payload,
 } from "./schema.js";
 import { commandShape } from "./shape.js";
-import type { ShareState } from "./state.js";
+import { scrub } from "./scrub.js";
+import { textOn, type ShareState } from "./state.js";
 
 /** How far back a send looks: late answers update a day already sent, and older things are given up on. */
 export const WINDOW_DAYS = 7;
@@ -59,7 +61,7 @@ const DAY_MS = 86_400_000;
 export interface BuildInput {
   store: Store;
   env: CliEnv;
-  state: Pick<ShareState, "installId" | "salt" | "enabledAt" | "sent">;
+  state: Pick<ShareState, "installId" | "salt" | "enabledAt" | "sent"> & Partial<Pick<ShareState, "consent" | "consentVersion" | "text" | "textVersion" | "textEnabledAt">>;
   now: Date;
 }
 
@@ -142,9 +144,73 @@ interface Candidate {
   example: Omit<Example, "id" | "date" | "repo">;
 }
 
-function fromCall(r: V3Record): Candidate | undefined {
-  if (!r.agent || r.choice === undefined || r.pCheck === undefined || (r.choice !== "proceed" && r.choice !== "check")) return undefined;
+const stepBucket = (n: number) => (n <= 0 ? "0" : n <= 5 ? "1-5" : n <= 20 ? "6-20" : n <= 50 ? "21-50" : "51+");
+const minuteBucket = (n: number) => (n <= 0 ? "0" : n <= 5 ? "1-5" : n <= 30 ? "6-30" : n <= 120 ? "31-120" : "121+");
+
+/** The decision record's structured fields, picked one by one into closed values. No text, names or paths. */
+function personaOfRecord(r: V3Record): Partial<Example> {
+  const s = r.situation;
+  const c = r.choices;
+  const st = r.strength;
+  const a = r.after;
+  // The agent's own wording of an approach is its words: only whether they took it is sent.
+  const option = (v: string): NonNullable<Example["choices"]>["agent"] => OPTIONS.find((o) => o === v) ?? (v === c?.agent ? "own" : "other");
+  const strength: NonNullable<Example["strength"]> = { ...(st?.pace ? { pace: st.pace } : {}), ...(st?.words ? { words: st.words } : {}), ...(st?.repeats ? { repeats: countBucket(st.repeats) } : {}) };
+  return {
+    ...(s
+      ? {
+          situation: {
+            taskType: s.taskType,
+            language: s.language,
+            framework: s.framework,
+            stage: s.stage,
+            step: stepBucket(s.step),
+            minutes: minuteBucket(s.minutes),
+            filesChanged: countBucket(s.filesChanged),
+            testsRun: s.testsRun,
+            ...(s.testsExist === undefined ? {} : { testsExist: s.testsExist }),
+            pendingFiles: countBucket(s.pendingFiles),
+            pendingLines: lineBucket(s.pendingLines),
+            away: s.away,
+            deadline: s.deadline,
+          },
+        }
+      : {}),
+    ...(c ? { choices: { family: c.family, agent: option(c.agent), person: c.person === undefined ? null : option(c.person) } } : {}),
+    ...(Object.keys(strength).length ? { strength } : {}),
+    ...(r.condition?.features.length ? { conditions: [...r.condition.features] } : {}),
+    ...(a ? { later: { status: a.status, ...(a.by ? { by: a.by } : {}), lines: lineBucket(a.lines), kept: lineBucket(a.kept), userCommits: countBucket(a.userCommits), agentCommits: countBucket(a.agentCommits) } } : {}),
+    ...(r.overridden ? { overridden: true } : {}),
+  };
+}
+
+/** Their explanation and any condition no feature covers, scrubbed. Only what they said after the second yes. */
+function wordsOf(r: V3Record, since: string, names: string[]): Example["words"] {
+  const reason = r.why && r.whyAt && r.whyAt >= since ? scrub(r.why, { names }) : undefined;
+  const cond = r.condition?.text && !r.condition.features.length && r.condition.at >= since ? scrub(r.condition.text, { names }) : undefined;
+  return reason || cond ? { ...(reason ? { reason } : {}), ...(cond ? { condition: cond } : {}) } : undefined;
+}
+
+/** Words that are theirs whatever their case: taken out of anything they wrote. */
+function ownNames({ store, env }: BuildInput): string[] {
+  const roots = store.getSettings("local")?.includedRepos ?? [];
+  const me = userName({ dir: env.personifyDir });
+  let account = "";
+  try {
+    account = userInfo().username;
+  } catch {
+    /* none */
+  }
+  return [...roots.map((r) => basename(r)), ...store.decisionRepos(), ...store.listV3().flatMap((r) => r.repo ?? []), account, hostname().split(".")[0]!, basename(env.home), me === "the user" ? "" : me].filter(Boolean);
+}
+
+function fromCall(r: V3Record, text?: { since: string; names: string[] }): Candidate | undefined {
+  const guessed = r.pCheck !== undefined;
+  const chosen = r.choice === "proceed" || r.choice === "check";
+  const said = r.why !== undefined || r.condition !== undefined;
+  if (!r.agent || !(r.situation ? chosen || said || r.after !== undefined || r.overridden : chosen && guessed)) return undefined;
   const { tool, shape } = actionOfRecord(r);
+  const words = text ? wordsOf(r, text.since, text.names) : undefined;
   return {
     key: `call:${r.id}`,
     ts: r.ts,
@@ -156,10 +222,12 @@ function fromCall(r: V3Record): Candidate | undefined {
       tool,
       shape,
       features: featuresOfRecord(r),
-      guess: r.pCheck >= 0.5 ? "check" : "proceed",
-      confidence: unit(Math.max(r.pCheck, 1 - r.pCheck)),
-      outcome: r.choice === "check" ? "changed" : "kept",
+      guess: guessed ? (r.pCheck! >= 0.5 ? "check" : "proceed") : null,
+      confidence: guessed ? unit(Math.max(r.pCheck!, 1 - r.pCheck!)) : null,
+      outcome: chosen ? (r.choice === "check" ? "changed" : "kept") : r.overridden ? "approved" : r.condition ? "depends" : "unanswered",
       review: r.verdict ?? null,
+      ...personaOfRecord(r),
+      ...(words ? { words } : {}),
     },
   };
 }
@@ -332,7 +400,9 @@ export function buildPayload(input: BuildInput): Built {
 
   const sent: Record<string, string> = {};
   const examples: Example[] = [];
-  const candidates = [...rec.calls.flatMap((r) => fromCall(r) ?? []), ...rec.permissions.map(fromPermission), ...rec.turns.flatMap((w) => fromTurn(w) ?? [])]
+  const consented = textOn(state as ShareState);
+  const text = consented ? { since: state.textEnabledAt!, names: ownNames(input) } : undefined;
+  const candidates = [...rec.calls.flatMap((r) => fromCall(r, text) ?? []), ...rec.permissions.map(fromPermission), ...rec.turns.flatMap((w) => fromTurn(w) ?? [])]
     .sort((a, b) => a.ts.localeCompare(b.ts))
     .slice(-MAX_EXAMPLES);
   for (const c of candidates) {
@@ -347,13 +417,14 @@ export function buildPayload(input: BuildInput): Built {
   const install = installBlock(input);
   const daily = days(input, rec, from).filter((d) => validateDay(d) === null);
   const batches: Payload[] = [];
-  let batch: Payload = { schema: SCHEMA_VERSION, install, days: daily, examples: [] };
+  const head = { schema: SCHEMA_VERSION, ...(consented ? { textConsent: true } : {}), install };
+  let batch: Payload = { ...head, days: daily, examples: [] };
   let size = Buffer.byteLength(JSON.stringify(batch));
   for (const e of examples) {
     const more = Buffer.byteLength(JSON.stringify(e)) + 1;
     if (size + more > MAX_PAYLOAD_BYTES) {
       batches.push(batch);
-      batch = { schema: SCHEMA_VERSION, install, days: [], examples: [] };
+      batch = { ...head, days: [], examples: [] };
       size = Buffer.byteLength(JSON.stringify(batch));
     }
     batch.examples.push(e);

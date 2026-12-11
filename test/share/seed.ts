@@ -53,6 +53,9 @@ export const NASTY_COMMANDS = [
   "python3 -c 'print(\"hooli\")' && docker run initech.internal.example/acme:latest",
 ];
 
+/** A reason as someone might type it. Lower-case ordinary words are theirs to say; the rest must go. */
+export const WHY = "because the acme release goes out this week and Wile said never push there without asking first, since it is hard to undo once other people have pulled the change, see src/pricing.ts and wile.coyote@internal.example";
+
 let n = 0;
 export const record = (over: Partial<V3Record> = {}): V3Record => ({
   id: `v3:r${++n}`,
@@ -90,6 +93,24 @@ export function seed(env: CliEnv, ts: string): Store {
   const contexts = ["wrote: src/pricing/initech.ts", "edited: clients/hooli/contract.ts", "mcp__initech__lookup_acme", "Quarterly Acme tool", "asked judge: add the globex package", PROMPT, "stopped the agent from finishing"];
   contexts.forEach((context, i) => store.upsertV3(record({ id: `v3:ctx${i}`, ts, context })));
   store.upsertV3(record({ id: "pre:t1", ts, kind: "done", event: "stop", context: "pre-review: 3 files in 2 folders", features: { prereview: 1, files: 3, folders: 2, chars: 900, rename: 0, noRun: 1, uncommitted: 1, todo: 0, newDep: 1, docsMissing: 0, newFolders: 1 }, outcome: "pre_review", verdict: "wrong", alt: "ask wile.coyote first", reviewedAt: ts, source: "review" }));
+  // The decision record in full: everything in it that is text, a name or a path must stay out.
+  store.upsertV3(
+    record({
+      id: "v3:persona",
+      ts,
+      context: "ran: git push --force origin feature/acme-merger",
+      situation: { taskType: "fix", language: "typescript", framework: "next", step: 7, minutes: 12, filesChanged: 2, testsRun: false, pendingFiles: 2, pendingLines: 40, away: false, testsExist: true, stage: "prototype", deadline: true },
+      choices: { family: "approach", offered: ["rewrite the Initech pricing engine", "extend src/pricing.ts"], agent: "rewrite the Initech pricing engine", person: "extend src/pricing.ts" },
+      strength: { answerSeconds: 3, pace: "immediate", words: "never", repeats: 2 },
+      why: WHY,
+      whyAt: ts,
+      condition: { features: [], text: "whether Wile has already signed off on the new Hooli contract for this week and the one after it, because without that the work would have to be done over again, see https://internal.example/x", at: ts, from: "answer" },
+      files: ["src/pricing.ts", "clients/hooli/contract.ts"],
+      touched: { root: "/Users/wile.coyote/code/acme-payments", head: "0123456789abcdef0123456789abcdef01234567", at: ts, files: [{ path: "src/pricing.ts", after: "89abcdef0123456789abcdef0123456789abcdef", added: ["1a2b3c4d"] }] },
+      after: { status: "reverted", by: "user", lines: 40, kept: 0, userCommits: 1, agentCommits: 0, at: ts },
+      overridden: true,
+    }),
+  );
   // A damaged row with text where a fixed word belongs: it must be left out, not sent.
   store.upsertV3(record({ id: "v3:bad", ts, kind: "initech" as never, agent: "hooli" as never }));
   store.upsertWork({ id: "w1", sessionId: "sess-initech-1", repo: "acme-payments", ts, summary: PROMPT, files: ["src/pricing.ts", "clients/hooli/contract.ts"], added: 400, removed: 20, created: 1, label: "edit", p: 0.7, threshold: 0.6, live: false, reason: "Hooli" });

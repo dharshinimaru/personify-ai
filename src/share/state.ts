@@ -5,7 +5,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { CONSENT_VERSION } from "./schema.js";
+import { CONSENT_VERSION, TEXT_CONSENT_VERSION, validatePayload, type Payload } from "./schema.js";
 
 export const SHARE_FILE = "share.json";
 export const QUEUE_DIR = "share-queue";
@@ -24,6 +24,12 @@ export interface ShareState {
   lastSentAt?: string;
   nextAttemptAt?: string;
   failures?: number;
+  /** The second question: may their own explanations go too? Absent = not answered. */
+  text?: "on" | "off";
+  textVersion?: number;
+  textAnsweredAt?: string;
+  /** Only words said after this are ever sent. */
+  textEnabledAt?: string;
   /** Examples already queued: id → what they said, so one is sent again only if it changed. */
   sent?: Record<string, string>;
 }
@@ -56,6 +62,38 @@ export function updateShare(dir: string, change: (s: ShareState) => ShareState):
 
 export const sharingOn = (s: ShareState | undefined): boolean =>
   s?.consent === "on" && s.consentVersion === CONSENT_VERSION && !!s.installId && !!s.salt && !!s.enabledAt;
+
+/** Their words may be sent only with sharing on and a recorded yes to this too. */
+export const textOn = (s: ShareState | undefined): boolean => sharingOn(s) && s!.text === "on" && s!.textVersion === TEXT_CONSENT_VERSION && !!s!.textEnabledAt;
+
+/** Sharing, and not yet asked about words (or said yes to older wording). */
+export const needsTextAsk = (s: ShareState | undefined): boolean => sharingOn(s) && (s!.text === undefined || (s!.text === "on" && s!.textVersion !== TEXT_CONSENT_VERSION));
+
+/** The batch with every explanation taken out. */
+export function withoutWords(p: Payload): Payload {
+  const { textConsent: _t, ...rest } = p;
+  return { ...rest, examples: p.examples.map(({ words: _w, ...e }) => e) };
+}
+
+/** The second answer. A no also takes explanations out of anything still waiting. */
+export function setText(dir: string, on: boolean, now: Date = new Date()): ShareState | undefined {
+  const next = updateShare(dir, (cur) => {
+    const { textEnabledAt, ...rest } = cur;
+    return { ...rest, text: on ? "on" : "off", textVersion: TEXT_CONSENT_VERSION, textAnsweredAt: now.toISOString(), ...(on ? { textEnabledAt: cur.text === "on" && textEnabledAt ? textEnabledAt : now.toISOString() } : {}) };
+  });
+  if (!on) {
+    for (const file of queued(dir)) {
+      try {
+        const p = JSON.parse(readFileSync(file, "utf8")) as Payload;
+        if (validatePayload(p) === null) writeFileSync(file, JSON.stringify(withoutWords(p)), { mode: 0o600 });
+        else rmSync(file, { force: true });
+      } catch {
+        rmSync(file, { force: true });
+      }
+    }
+  }
+  return next;
+}
 
 /** Never answered (or answered yes to older wording). */
 export const needsAsking = (s: ShareState | undefined): boolean => !s || (s.consent === "on" && s.consentVersion !== CONSENT_VERSION);

@@ -43,3 +43,16 @@ create table if not exists deleted_installs (
   install_id uuid primary key,
   deleted_at timestamptz not null default now()
 );
+
+-- The second consent: may this install's own explanations be kept. Additive.
+alter table installs add column if not exists text_consent boolean not null default false;
+
+-- Their own short explanations, already scrubbed on their machine, apart from everything else.
+create table if not exists example_words (
+  install_id uuid not null references installs (install_id) on delete cascade,
+  example_id text not null,
+  reason text,
+  condition text,
+  updated_at timestamptz not null default now(),
+  primary key (install_id, example_id)
+);

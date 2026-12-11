@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { buildPayload, serialize } from "../../src/share/build.js";
 import { validatePayload, type Payload } from "../../src/share/schema.js";
 import { commandShape } from "../../src/share/shape.js";
-import { readShare, turnOn } from "../../src/share/state.js";
+import { readShare, setText, turnOn } from "../../src/share/state.js";
 import { pauseRepo } from "../../src/daemon/optOut.js";
 import { makeRepo, tempHome } from "../cli/helpers.js";
 import { NASTY_COMMANDS, record, SECRETS, seed } from "./seed.js";
@@ -38,6 +38,57 @@ describe("nothing of yours is in the payload", () => {
     expectClean(text, t.home, state.salt!);
     expectClean(JSON.stringify(batches, null, 2), t.home, state.salt!);
     store.close();
+  });
+
+  it("the decision record goes as closed values and counts", () => {
+    const { batches, store } = built();
+    const e = batches[0]!.examples.find((x) => x.later !== undefined)!;
+    expect(e).toMatchObject({
+      situation: { taskType: "fix", language: "typescript", framework: "next", stage: "prototype", testsExist: true, testsRun: false, away: false, deadline: true },
+      choices: { family: "approach", agent: "own", person: "other" },
+      strength: { pace: "immediate", words: "never" },
+      later: { status: "reverted", by: "user" },
+      overridden: true,
+    });
+    // Nothing in their words, since only the first question was answered.
+    expect(e.words).toBeUndefined();
+    expect(batches[0]!.textConsent).toBeUndefined();
+    const text = batches.map(serialize).join("\n");
+    for (const s of ["answerSeconds", "touched", "offered", "release goes out", "signed off", "0123456789abcdef", "1a2b3c4d"]) expect(text, s).not.toContain(s);
+    store.close();
+  });
+
+  it("with the second yes, their words go scrubbed, and only those said since", () => {
+    const ask = (textFrom: Date) => {
+      t = tempHome();
+      const store = seed(t.env, later(1).toISOString());
+      turnOn(t.env.personifyDir, T0);
+      setText(t.env.personifyDir, true, textFrom);
+      const out = buildPayload({ store, env: t.env, state: readShare(t.env.personifyDir)!, now: later(2) });
+      store.close();
+      return out.batches[0]!;
+    };
+
+    const p = ask(T0);
+    expect(p.textConsent).toBe(true);
+    const words = p.examples.flatMap((e) => (e.words ? [e.words] : []));
+    expect(words).toHaveLength(1);
+    expect(words[0]!.reason).toBe("because the <name> release goes out this week and <name> said never push there without asking first, since it is hard to undo once other people have pulled the change, see and");
+    expect(words[0]!.condition).toBe("whether <name> has already signed off on the new <name> contract for this week and the one after it, because without that the work would have to be done over again, see");
+    expectClean(serialize(p), t.home, readShare(t.env.personifyDir)!.salt!);
+    // Without the flag, the same words are refused.
+    const { textConsent: _, ...without } = p;
+    expect(validatePayload(without as Payload)).toMatch(/words: not agreed to/);
+    expect(() => serialize(without as Payload)).toThrow(/not sendable/);
+    for (const reason of ["see src/pricing", "mail a@b", "x".repeat(201), "api.internal.example", "card 4111111111"]) {
+      const bad = structuredClone(p) as any;
+      bad.examples.find((e: any) => e.words).words.reason = reason;
+      expect(validatePayload(bad), reason).not.toBeNull();
+    }
+    t.cleanup();
+
+    // Said before the second yes: it stays here.
+    expect(ask(later(1.5)).examples.some((e) => e.words)).toBe(false);
   });
 
   it("command shapes keep the tool's own words and nothing else", () => {

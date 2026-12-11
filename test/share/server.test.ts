@@ -10,7 +10,7 @@ import { shareCommand } from "../../src/cli/shareCmd.js";
 import { buildPayload } from "../../src/share/build.js";
 import { MAX_PAYLOAD_BYTES, type Payload } from "../../src/share/schema.js";
 import { shareTick } from "../../src/share/send.js";
-import { readShare, turnOn } from "../../src/share/state.js";
+import { readShare, setText, turnOn } from "../../src/share/state.js";
 import { tempHome } from "../cli/helpers.js";
 import { seed } from "./seed.js";
 
@@ -41,7 +41,7 @@ const summary = async (token = TOKEN) => {
 const n = async (table: string): Promise<number> => Number((await pg.query<{ n: string }>(`select count(*) as n from ${table}`)).rows[0]!.n);
 
 /** A real payload from seeded records, with an experiment running. */
-function payload(): Payload {
+function payload(opts: { words?: boolean } = {}): Payload {
   const t = tempHome();
   const now = new Date();
   const ts = new Date(now.getTime() - 1000).toISOString();
@@ -49,6 +49,7 @@ function payload(): Payload {
   store.setKv("v3_experiment", JSON.stringify({ running: true, unit: "session", startedAt: ts, on: 1, off: 0, repos: {} }));
   store.setKv("v3:s:sess-initech-1", JSON.stringify({ arm: "on" }));
   turnOn(t.env.personifyDir, new Date(now.getTime() - 3_600_000));
+  if (opts.words) setText(t.env.personifyDir, true, new Date(now.getTime() - 3_600_000));
   // Early in the UTC day the hour back is yesterday: the records still count.
   const p = buildPayload({ store, env: t.env, state: readShare(t.env.personifyDir)!, now }).batches[0]!;
   store.close();
@@ -72,6 +73,37 @@ describe("ingest", () => {
     expect(await n("installs")).toBe(1);
     expect(await n("daily_numbers")).toBe(p.days.length);
     expect(await n("examples")).toBe(p.examples.length);
+  });
+
+  it("keeps their words apart, and only from a payload that says they agreed", async () => {
+    const ingest = makeIngest(db);
+    const p = payload({ words: true });
+    const { textConsent: _, ...without } = p;
+    expect((await post(ingest, without)).status).toBeGreaterThanOrEqual(400);
+    expect(await n("installs")).toBe(0);
+
+    expect((await post(ingest, p)).status).toBe(200);
+    expect((await post(ingest, p)).status).toBe(200);
+    const rows = (await pg.query<{ reason: string; condition: string }>("select reason, condition from example_words")).rows;
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.reason).toContain("<name> release goes out");
+    expect(rows[0]!.condition).toContain("signed off");
+    expect(await n("examples where data ? 'words'")).toBe(0);
+    expect(await n("examples where data ? 'later'")).toBe(1);
+    expect(await n("installs where text_consent")).toBe(1);
+
+    // A batch without the second yes records that, and touches no words.
+    expect((await post(ingest, payload())).status).toBe(200);
+    expect(await n("example_words")).toBe(1);
+
+    // The same example sent again with no words any more takes them away.
+    const bare = { ...p, examples: p.examples.map(({ words: _w, ...e }) => e) };
+    expect((await post(ingest, bare)).status).toBe(200);
+    expect(await n("example_words")).toBe(0);
+
+    await post(ingest, p);
+    await post(makeDelete(db), { installId: p.install.id });
+    expect(await n("example_words")).toBe(0);
   });
 
   it("refuses unknown fields, wrong values and junk, and stores none of it", async () => {

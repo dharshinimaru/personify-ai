@@ -13,7 +13,7 @@ import { createAuditLog } from "../ingest/privacy/audit.js";
 import { buildPayload, serialize } from "./build.js";
 import { countError } from "./errors.js";
 import { UUID, validatePayload, type Payload } from "./schema.js";
-import { envOptOut, queued, queueDir, readShare, sharingOn, turnOff, updateShare, writeShare } from "./state.js";
+import { envOptOut, queued, queueDir, readShare, sharingOn, textOn, turnOff, updateShare, withoutWords, writeShare } from "./state.js";
 
 /** A placeholder until the endpoint in server/share is deployed. */
 export const DEFAULT_SHARE_URL = "https://personify-share.vercel.app/api/ingest";
@@ -65,7 +65,7 @@ export function nextPayload(store: Store, env: CliEnv, now: Date = new Date()): 
   if (!sharingOn(s)) return undefined;
   for (const file of queued(env.personifyDir)) {
     const p = readBatch(file);
-    if (p) return p;
+    if (p) return textOn(s) ? p : withoutWords(p);
   }
   return buildPayload({ store, env, state: s!, now }).batches[0]!;
 }
@@ -138,9 +138,9 @@ export async function shareTick(store: Store, env: CliEnv, deps: SendDeps = {}):
         if (!batch) continue;
         return "retry";
       }
-      const body = gzipSync(serialize(batch));
-      // Checked again right before anything leaves: "share off" may have been run since.
+      // Checked again right before anything leaves: "share off" or "share text off" may have been run since.
       if (!allowed()) return "off";
+      const body = gzipSync(serialize(textOn(readShare(dir)) ? batch : withoutWords(batch)));
       let status = 0;
       try {
         status = await post(url, body, deps);
