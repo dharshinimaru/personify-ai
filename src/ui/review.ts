@@ -131,7 +131,7 @@ const TEACH_MAX = 20;
 const TEACH_SPARE = 5;
 
 /** Quick cards for one kind, from the user's own past sessions. Turns the kind on if that was enough. */
-/** What a teach card asks. "Go ahead?" means nothing for work that is already finished. */
+/** What a teach card about the agent's words asks: "go ahead?" means nothing for work already finished. */
 const TEACH_ASK: Partial<Record<UiKind, string>> = {
   done: "Were you happy to call that done?",
   scope: "Was that about the right amount of change?",
@@ -155,8 +155,9 @@ export async function teachSession(store: Store, io: Prompter, ui: UiKind, o: { 
     return 0;
   }
   io.print(need ? `${label}: ${plural(need, "more example")} needed to start helping.` : `${label}: ${plural(cards.length, "past decision")} to label.`);
-  const ask = TEACH_ASK[ui];
-  io.print(`From your own sessions. (${ask ? "y = yes · n = no" : "y = go ahead · n = ask me first"} · s = skip · q = quit)`);
+  // A command or a file change is something it was about to do; anything else is what it said it had done.
+  const askFor = (context: string): string => (/^(ran|edited|wrote|deleted): /.test(context) ? undefined : TEACH_ASK[ui]) ?? "Let it go ahead without a word?";
+  io.print("From your own sessions. (y = yes, fine · n = no, ask me · s = skip · q = quit)");
   let done = 0;
   for (let i = 0; i < cards.length && !io.eof(); i++) {
     const r = cards[i]!.record;
@@ -165,7 +166,7 @@ export async function teachSession(store: Store, io: Prompter, ui: UiKind, o: { 
     for (const l of wrapText(`The agent: ${whatOf(r)}`, INDENT)) io.print(l);
     let a = "";
     for (;;) {
-      a = (await io.ask(`${INDENT}${ask ?? "Let it go ahead without a word?"} y/n/s `)).trim().toLowerCase();
+      a = (await io.ask(`${INDENT}${askFor(r.context)} y/n/s `)).trim().toLowerCase();
       if (["y", "n", "s", "q", ""].includes(a) || io.eof()) break;
       io.print(`${INDENT}Type y, n, s or q.`);
     }
