@@ -19,8 +19,8 @@ exports[`watch, doctor and the home line > doctor ticks what works and gives one
   "    Fix: personify dev model",
   "✗ The status line in Claude Code is not set (optional)",
   "    Fix: personify statusline add",
-  "✗ Last call: never. Start a new agent session, then look again",
-  "    Fix: personify doctor",
+  "✗ Last call: never",
+  "    Fix: start a new agent session, then run personify doctor",
   "",
   "6 to fix.",
 ]

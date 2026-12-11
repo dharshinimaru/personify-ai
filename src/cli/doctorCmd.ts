@@ -65,7 +65,7 @@ export async function doctorCommand(env: CliEnv, deps: DoctorDeps = {}): Promise
   }
   const recent = seen && now.getTime() - Date.parse(seen.at) < 86_400_000;
   const when = seen ? `${ago(seen.at, now)} · ${AGENT_NAMES[seen.agent]}${seen.repo ? ` · ${seen.repo}` : ""}` : "never";
-  checks.push(recent ? { ok: true, what: `Last call: ${when}` } : { ok: false, what: `Last call: ${when}. Start a new agent session, then look again`, fix: "personify doctor" });
+  checks.push(recent ? { ok: true, what: `Last call: ${when}` } : { ok: false, what: `Last call: ${when}`, fix: "start a new agent session, then run personify doctor" });
   const bad = checks.filter((c) => !c.ok).length;
   return {
     lines: [...checks.flatMap((c) => (c.ok ? [`✓ ${c.what}`] : [`✗ ${c.what}`, `    Fix: ${c.fix}`])), "", bad ? `${bad} to fix.` : "Everything is working."],
