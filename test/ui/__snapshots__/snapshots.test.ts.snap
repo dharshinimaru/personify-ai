@@ -11,6 +11,7 @@ exports[`help > lists the everyday commands 1`] = `
   on / off        let it act for one kind, or stop: on done · off all
   redlines        what it will never decide for you
   settings        turning on by itself: settings auto-on on|off
+  forget          drop a rule it learned, for good: forget 3 · forget the bash one
   pause           stay out of one repo: pause --repo <path>
   disconnect      disconnect your agents (keeps what it learned)
 
@@ -27,6 +28,7 @@ usage: personify <command>
   on / off        let it act for one kind, or stop: on done · off all
   redlines        what it will never decide for you
   settings        turning on by itself: settings auto-on on|off
+  forget          drop a rule it learned, for good: forget 3 · forget the bash one
   pause           stay out of one repo: pause --repo <path>
   disconnect      disconnect your agents (keeps what it learned)
 

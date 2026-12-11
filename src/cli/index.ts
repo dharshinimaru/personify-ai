@@ -13,7 +13,8 @@ import { autoCommand } from "./auto.js";
 import { modelCommand } from "./localModel.js";
 import { disconnect } from "./disconnect.js";
 import { makeEnv } from "./env.js";
-import { forgetAll, forgetRepo, forgetRule } from "./forget.js";
+import { forgetAll, forgetRepo } from "./forget.js";
+import { forgetCommand } from "./forgetCmd.js";
 import { inboxLines } from "./inbox.js";
 import { runInit } from "./init.js";
 import { realLoginItem } from "./loginItem.js";
@@ -50,6 +51,7 @@ export const COMMANDS: Record<string, string> = {
   "on / off": "let it act for one kind, or stop: on done · off all",
   redlines: "what it will never decide for you",
   settings: "turning on by itself: settings auto-on on|off",
+  forget: "drop a rule it learned, for good: forget 3 · forget the bash one",
   pause: "stay out of one repo: pause --repo <path>",
   disconnect: "disconnect your agents (keeps what it learned)",
 };
@@ -57,8 +59,8 @@ export const COMMANDS: Record<string, string> = {
 /** `personify dev <cmd>`. They also still work without `dev`, so existing setups keep working. */
 export const DEV_COMMANDS: Record<string, string> = {
   status: "every kind; `status --details` for the numbers underneath",
-  rules: "list rules (id, strength, scope, active); `rules confirm <id>` to confirm one",
-  forget: "delete one rule (`forget <id>`), one repo's records (`forget --repo <name>`), or `forget --all [--yes]`",
+  rules: "list rules; `rules confirm <code>`, `rules --forgotten`, `rules restore <number>`",
+  forget: "delete one rule (`forget 3`), one repo's records (`forget --repo <name>`), or `forget --all [--yes]`",
   auto: "the older form of on / off: `auto on <type>`, `auto off <type>` (`auto --details` for the numbers)",
   eval: "per-kind accuracy and the pre-review estimate, on your own history (local; `--kinds` skips the older comparison, `--model` adds the local model)",
   experiment: "`experiment start [--by session|repo] | status | stop`: Personify on vs only watching",
@@ -313,9 +315,14 @@ export async function main(argv: string[]): Promise<number> {
           io.close();
         }
       }
-      const r = forgetRule(env, rest.find((a) => !a.startsWith("-")) ?? "");
-      print(r.lines);
-      return r.ok ? 0 : 1;
+      const io = readlinePrompter();
+      try {
+        const r = await forgetCommand(env, io, rest.filter((a) => !a.startsWith("--")));
+        print(r.lines);
+        return r.ok ? 0 : 1;
+      } finally {
+        io.close();
+      }
     }
     default: {
       const asked = command === "help" || command === "--help" || command === "-h";

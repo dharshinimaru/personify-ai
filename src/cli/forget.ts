@@ -81,7 +81,7 @@ export function forgetRule(env: CliEnv, idOrPrefix: string): { lines: string[]; 
   const rules = store.listRules();
   store.close();
   if (!idOrPrefix) {
-    const lines = ["  Usage: personify forget <rule-id>   (or --all)", ""];
+    const lines = ["  Say which one: personify forget 3, or: personify forget the bash one   (--all wipes everything)", ""];
     for (const r of rules) lines.push(`  ${r.id.slice(0, 8)}  ${r.text}`);
     return { lines, ok: false };
   }
