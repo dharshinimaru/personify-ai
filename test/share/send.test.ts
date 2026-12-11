@@ -1,11 +1,12 @@
 /** Queued once a day, gzipped, retried, given up after a week; only ever to the local stand-in here. */
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { shareCommand } from "../../src/cli/shareCmd.js";
 import { createAuditLog } from "../../src/ingest/privacy/audit.js";
 import { countError, errorCodeOf } from "../../src/share/errors.js";
 import { deleteShared, deleteUrl, DEFAULT_SHARE_URL, nextPayload, safeUrl, shareTick, shareUrl } from "../../src/share/send.js";
-import { queued, readShare, sharingOn, turnOff, turnOn } from "../../src/share/state.js";
+import { queued, queueDir, readShare, sharingOn, turnOff, turnOn } from "../../src/share/state.js";
 import type { Store } from "../../src/daemon/store.js";
 import { tempHome } from "../cli/helpers.js";
 import { fakeEndpoint, SECRETS, seed, type Fake } from "./seed.js";
@@ -100,6 +101,27 @@ describe("sending", () => {
     await tick(DAY);
     expect(queued(t.env.personifyDir)).toEqual([]);
     expect(shareLog().map((e) => e.result)).toEqual(["refused"]);
+  });
+
+  it("an id the server has deleted is replaced, not retried forever", async () => {
+    const id = turnOn(t.env.personifyDir, T0).installId;
+    fake.status = 410;
+    await tick(DAY);
+    expect(queued(t.env.personifyDir)).toEqual([]);
+    expect(readShare(t.env.personifyDir)!.installId).not.toBe(id);
+  });
+
+  it("nothing queued under an earlier yes goes out under a new one", async () => {
+    turnOn(t.env.personifyDir, T0);
+    fake.status = 500;
+    await tick(DAY);
+    const left = readFileSync(queued(t.env.personifyDir)[0]!, "utf8");
+    turnOff(t.env.personifyDir, at(DAY + HOUR));
+    // As if a send being built just then had written its file after "share off".
+    mkdirSync(queueDir(t.env.personifyDir), { recursive: true });
+    writeFileSync(join(queueDir(t.env.personifyDir), "1-000.json"), left);
+    turnOn(t.env.personifyDir, at(DAY + 2 * HOUR));
+    expect(queued(t.env.personifyDir)).toEqual([]);
   });
 
   it("only over HTTPS, or to this machine", async () => {

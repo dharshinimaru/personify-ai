@@ -3,6 +3,7 @@
  * background service. A failure is retried with backoff and given up after a week. Nothing here runs
  * inside a hook, and nothing here ever reaches an agent: failures go to the audit log only.
  */
+import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { gzipSync } from "node:zlib";
@@ -157,6 +158,8 @@ export async function shareTick(store: Store, env: CliEnv, deps: SendDeps = {}):
         continue;
       }
       countError(dir, "share_send", now);
+      // "Gone": this id was deleted on the server. Anything sent from now on goes under a new one.
+      if (status === 410) updateShare(dir, (cur) => ({ ...cur, installId: randomUUID() }));
       if (hopeless(status)) {
         rmSync(file, { force: true });
         audit.logShare({ result: "refused", status });

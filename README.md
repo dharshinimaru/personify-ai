@@ -4,7 +4,7 @@
 
 **Auto mode stops your agent from doing damage. Personify makes it do the work your way.**
 
-Personify keeps a small model of how you decide while coding (scope, approach, risk, dependencies, tests, docs, naming, git, when to report back, when it's done), asks it at every step your agent takes, checks the work before it's handed back, and shows you every call it made so you can correct it. Everything runs on your machine.
+Personify keeps a small model of how you decide while coding (scope, approach, risk, dependencies, tests, docs, naming, git, when to report back, when it's done), asks it at every step your agent takes, checks the work before it's handed back, and shows you every call it made so you can correct it. The model and your data stay on your machine; nothing is uploaded unless you say yes to sharing; see exactly what's sent with `personify share --preview`.
 
 Works with **Claude Code**, **Cursor** and **Codex**.
 
@@ -87,13 +87,13 @@ At setup it reads the permission lists you already gave Claude Code, Cursor and 
    export PATH="$HOME/.npm-global/bin:$PATH"
    ```
 
-3. **Set it up.** Three steps: learn from your past sessions, red lines, connect your agents. Enter takes the recommended answer. Nothing is read before you answer, and no agent setting is changed before you say yes.
+3. **Set it up.** Three steps: learn from your past sessions, red lines, connect your agents. Then one question: share usage numbers and redacted examples to help improve Personify? Pick with the arrow keys; Enter takes the highlighted answer, which is the recommended one (**Yes** for sharing). Nothing is read before you answer, and no agent setting is changed before you say yes.
 
    ```bash
    personify init
    ```
 
-   `personify init --yes` takes the recommended choices without asking: every repo with history, the default red lines, and every agent it finds. It still prints what it reads and what it did, and on macOS it starts itself at login (`--no-login-item` skips that).
+   `personify init --yes` takes the recommended choices without asking: every repo with history, the default red lines, every agent it finds, **and sharing (yes)**. To set up without sharing, run `PERSONIFY_NO_SHARE=1 personify init --yes`, or `personify share off` afterwards. It still prints what it reads and what it did, and on macOS it starts itself at login (`--no-login-item` skips that).
 
 4. **Let it earn your trust.** It starts by only learning and acts on nothing. See its progress anytime.
 
@@ -129,11 +129,12 @@ When Personify is unsure, it asks. When its daemon or model is down, hooks step 
 ## Privacy
 
 - Everything lives under `~/.personify`. The daemon listens on `127.0.0.1` only.
-- The model runs locally through Ollama. Nothing is uploaded, to us or anyone.
+- The model runs locally through Ollama.
+- Nothing is uploaded unless you say yes to sharing; see exactly what's sent with `personify share --preview`. What is collected and what never is: [PRIVACY.md](PRIVACY.md). `personify share off` stops it, `personify share --delete` removes what was sent. It is also off when `PERSONIFY_NO_SHARE=1`, `DO_NOT_TRACK=1` or `CI` is set.
 - It keeps short, redacted decision records and rules, never raw code or raw prompt text.
 - Each session's audit is saved under `~/.personify/sessions/`, redacted: at most the first line of your task, never code.
 - It never reads `.env*` files, credentials, keys, `~/.ssh`, `~/.aws`, agent auth files, shell history or browser data.
-- Every file read and model call is logged in `~/.personify/audit.log`.
+- Every file read, model call and send is logged in `~/.personify/audit.log`.
 
 ## Commands
 
@@ -149,6 +150,7 @@ When Personify is unsure, it asks. When its daemon or model is down, hooks step 
 | `personify why <number>` | The full reason for one call |
 | `personify on <kind>` / `off <kind>` | Let it act for one kind, or stop (`all` works) |
 | `personify redlines` | View and change red lines |
+| `personify share` | `share on` / `off` / `status` / `--preview` / `--delete`: the opt-in usage numbers and redacted examples |
 | `personify forget` | Drop a rule it learned, for good: a number or a few words |
 | `personify settings` | `settings auto-on off`: kinds wait for you instead of turning on |
 | `personify statusline add` / `off` | The one-line status under Claude Code |
@@ -182,6 +184,7 @@ args = ["mcp", "--agent", "codex"]
 ## Uninstall
 
 ```bash
+personify share --delete    # only if you shared: delete what was sent (do this first)
 personify disconnect        # remove hooks, stop the daemon, remove start-at-login
 personify forget --all      # delete everything in ~/.personify
 claude mcp remove personify # only if you added the MCP tool

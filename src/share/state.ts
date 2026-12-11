@@ -81,6 +81,8 @@ export function turnOn(dir: string, now: Date = new Date()): ShareState {
     salt: prev?.salt ?? randomBytes(32).toString("hex"),
     ...(prev?.lastSentAt ? { lastSentAt: prev.lastSentAt } : {}),
   };
+  // Nothing built under an earlier yes goes out under this one.
+  clearQueue(dir);
   writeShare(dir, next);
   return next;
 }

@@ -1,4 +1,5 @@
 /** `personify share on|off|status|--preview|--delete`, and the one question that turns it on. */
+import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { openSnapshotStore } from "../daemon/store.js";
 import { ago } from "../ui/ago.js";
@@ -123,7 +124,7 @@ export async function shareCommand(args: string[], env: CliEnv, deps: SendDeps =
         const real = envOptOut(processEnv) ? undefined : nextPayload(store, env, now);
         if (real) return out([JSON.stringify(real, null, 2)], 0, ["This is what the next send would contain. Nothing was sent by looking."]);
         // Off: an example from the last day, under a blank id, so you can see the shape before saying yes.
-        const example = buildPayload({ store, env, now, state: { installId: "00000000-0000-4000-8000-000000000000", salt: "preview", enabledAt: new Date(now.getTime() - SEND_EVERY_MS).toISOString() } }).batches[0]!;
+        const example = buildPayload({ store, env, now, state: { installId: "00000000-0000-4000-8000-000000000000", salt: randomBytes(32).toString("hex"), enabledAt: new Date(now.getTime() - SEND_EVERY_MS).toISOString() } }).batches[0]!;
         return out([JSON.stringify(example, null, 2)], 0, ["Sharing is off: nothing is sent. This is an example made from your last 24 hours.", "If you turn it on, only what happens after that is ever sent."]);
       } finally {
         store.close();
