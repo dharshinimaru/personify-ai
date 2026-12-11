@@ -114,8 +114,22 @@ export interface ConnectResult {
 /** Which of the detected agents to connect: Enter = all, c = choose, n = none. */
 async function chooseAgents(io: Prompter, targets: AgentTarget[]): Promise<AgentTarget[]> {
   const how = targets.length === 1 ? "it" : targets.length === 2 ? "both" : `all ${targets.length === 3 ? "three" : targets.length}`;
+  const found = `  ${targets.map((t) => `${t.label} ✓`).join("  ")} found.`;
+  if (io.select) {
+    const picked = await io.select({
+      intro: [`${found}  Connect ${how}?`],
+      options: [
+        { label: "Yes, connect " + how, value: "all", key: "y" },
+        { label: "Choose which", value: "choose", key: "c" },
+        { label: "Don't connect", value: "none", key: "n" },
+      ],
+    });
+    if (picked === "all") return targets;
+    if (picked !== "choose") return [];
+    return (await io.selectMany!({ intro: ["  Which ones?"], options: targets.map((t) => ({ label: t.label, value: t })) })) ?? [];
+  }
   for (;;) {
-    const a = (await io.ask(`  ${targets.map((t) => `${t.label} ✓`).join("  ")} found.  Connect ${how}? [Enter = yes · c = choose]`)).toLowerCase();
+    const a = (await io.ask(`${found}  Connect ${how}? [Enter = yes · c = choose]`)).toLowerCase();
     if (a === "" && io.eof()) return [];
     if (a === "" || a === "y" || a === "yes") return targets;
     if (a === "n" || a === "no") return [];

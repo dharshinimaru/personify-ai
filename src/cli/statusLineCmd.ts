@@ -13,6 +13,18 @@ async function says(io: Prompter, question: string, byDefault: boolean): Promise
 const SET = "  ✓ Status line set: you'll see Personify under Claude Code's input box.";
 const ADDED = "  ✓ Added Personify to the end of your status line. Yours still runs; disconnect puts it back.";
 
+async function chooses(io: Prompter, question: string, byDefault: boolean): Promise<boolean> {
+  const picked = await io.select!({
+    intro: [question],
+    options: [
+      { label: "Add it", value: true, key: "y" },
+      { label: "Skip", value: false, key: "n" },
+    ],
+    initial: byDefault ? 0 : 1,
+  });
+  return picked === true;
+}
+
 /**
  * Offered once Claude Code is connected. With no status line the default is yes; with one of your own the
  * default is to leave it, and `--yes` never touches it.
@@ -22,7 +34,8 @@ export async function offerStatusLine(io: Prompter, env: CliEnv, yes: boolean): 
     const state = statusState(env.claudeSettingsPath);
     if (state === "ours") return;
     if (state === "none") {
-      if (!yes && !(await says(io, "  Show a one-line Personify status in Claude Code? [Enter = yes · n]", true))) {
+      const q = "  Show a one-line Personify status in Claude Code?";
+      if (!yes && !(await (io.select ? chooses(io, q, true) : says(io, `${q} [Enter = yes · n]`, true)))) {
         io.print("  Skipped. Later: personify statusline add");
         return;
       }
@@ -30,7 +43,8 @@ export async function offerStatusLine(io: Prompter, env: CliEnv, yes: boolean): 
       io.print(SET);
       return;
     }
-    if (yes || !(await says(io, "  You have a Claude Code status line already. Add Personify to the end of it? [y · Enter = skip]", false))) {
+    const q = "  You have a Claude Code status line already. Add Personify to the end of it?";
+    if (yes || !(await (io.select ? chooses(io, q, false) : says(io, `${q} [y · Enter = skip]`, false)))) {
       io.print("  Your status line is unchanged. To add Personify to it later: personify statusline add");
       return;
     }

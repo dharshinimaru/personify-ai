@@ -106,8 +106,18 @@ export async function redLinesStep(io: Prompter, opts: RedLineOptions = {}): Pro
   io.print(opts.heading ?? "Step 2 of 3 · What it will never decide for you");
   let lines = withCredentialLine(opts.current ?? REDLINE_CHOICES.filter((c) => c.defaultOn).map((c): RedLine => ({ kind: "action", action: c.action })));
   say(io, redLineList(lines));
-  if (!opts.yes) io.print(`  Enter to keep · or type e.g. ${HINT}`);
-  while (!opts.yes) {
+  let edit = !opts.yes;
+  if (edit && io.select) {
+    const how = await io.select({
+      options: [
+        { label: "Keep these", value: "keep", key: "y" },
+        { label: "Edit", value: "edit", key: "e" },
+      ],
+    });
+    edit = how === "edit";
+  }
+  if (edit) io.print(`  Enter to ${io.select ? "save" : "keep"} · or type e.g. ${HINT}`);
+  while (edit) {
     const ans = await io.ask("  >");
     if (ans === "") break;
     const r = editRedLines(lines, ans);

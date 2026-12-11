@@ -86,6 +86,30 @@ export async function consentStep(io: Prompter, repos: RepoInfo[], env: CliEnv, 
     return including(all);
   }
   const which = repos.length === 1 ? "it" : `all ${repos.length}`;
+  const label = (i: number): string => `${tildify(repos[i]!.root, env.home)}  (${plural(repos[i]!.transcripts, "session")})`;
+  if (io.select) {
+    for (;;) {
+      const how = await io.select({
+        intro: [`  Learn from ${which}?`],
+        options: [
+          { label: "Yes, learn from " + which, value: "all", key: "y" },
+          { label: "Choose which", value: "choose", key: "c" },
+          { label: "Start fresh", value: "none", key: "n" },
+          { label: "What does it read?", value: "reads", key: "?" },
+          { label: "Quit", value: "quit", key: "q" },
+        ],
+      });
+      if (how === "all") return including(all);
+      if (how === "none") return including([]);
+      if (how === "reads") {
+        for (const l of consentText(env)) io.print(l);
+        continue;
+      }
+      if (how !== "choose") return quit();
+      const picked = await io.selectMany!({ intro: ["  Which ones?"], options: repos.map((r, i) => ({ label: label(i), value: r.root })) });
+      return picked ? including(picked) : quit();
+    }
+  }
   for (;;) {
     const ans = (await io.ask(`  Learn from ${which}? [Enter = yes · c = choose · n = start fresh · ? = what it reads]`)).toLowerCase();
     if (ans === "q" || (ans === "" && io.eof())) return quit();

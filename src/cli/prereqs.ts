@@ -82,7 +82,11 @@ export async function modelCheck(
     if (!installed.some((m) => same(m, model))) {
       io.print(`  ✗ The model ${model} isn't downloaded. Fix: ollama pull ${model}`);
       const size = model === DEFAULT_LOCAL_MODEL ? "the 4 GB model" : model;
-      if (!pullFailed && (yes || (await io.confirm(`  Download ${size} now?`, true)))) {
+      const download = async (): Promise<boolean> =>
+        io.select
+          ? (await io.select({ intro: [`  Download ${size} now?`], options: [{ label: "Yes, download", value: true, key: "y" }, { label: "Not now", value: false, key: "n" }] })) === true
+          : io.confirm(`  Download ${size} now?`, true);
+      if (!pullFailed && (yes || (await download()))) {
         if (yes) io.print(`  --yes: downloading ${size}.`);
         if (await checks.pull(model, url)) continue;
         pullFailed = true;
