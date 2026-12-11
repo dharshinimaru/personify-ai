@@ -13,6 +13,7 @@ exports[`help > lists the everyday commands 1`] = `
   why             the full reason for one call: why <number>
   on / off        let it act for one kind, or stop: on done · off all
   redlines        what it will never decide for you
+  share           send usage numbers and redacted examples: share on | off | status | --preview | --delete
   settings        turning on by itself: settings auto-on on|off
   statusline      the line under Claude Code: statusline add | off
   forget          drop a rule it learned, for good: forget 3 · forget the bash one
@@ -34,6 +35,7 @@ usage: personify <command>
   why             the full reason for one call: why <number>
   on / off        let it act for one kind, or stop: on done · off all
   redlines        what it will never decide for you
+  share           send usage numbers and redacted examples: share on | off | status | --preview | --delete
   settings        turning on by itself: settings auto-on on|off
   statusline      the line under Claude Code: statusline add | off
   forget          drop a rule it learned, for good: forget 3 · forget the bash one
@@ -45,7 +47,9 @@ usage: personify <command>
 
 exports[`init > a pasted block of commands 1`] = `
 "Personify learns how you make the small calls when coding, so your agent
-does the work your way. Everything stays on this Mac.
+does the work your way. Everything stays on this Mac: nothing is uploaded
+unless you say yes to sharing; see exactly what's sent with
+\`personify share --preview\`.
 
 Step 1 of 3 · Learn from your past sessions
   Found 2 sessions in 1 repo. It keeps short notes of what you approved,
@@ -67,6 +71,12 @@ Step 2 of 3 · What it will never decide for you
 Step 3 of 3 · Connect your agents
   Claude Code ✓ found.  Connect it? [Enter = yes · c = choose]   Nothing connected; your agent settings are unchanged. Connect later: personify init
 
+Help improve Personify?
+Sends usage numbers and redacted examples once a day. Never code, prompts,
+file names, repo names or keys. See it: personify share --preview
+
+Share? [Y/n] Sharing: off. Nothing is sent. Change your mind: personify share on
+
 Nothing is connected yet, so it isn't learning from new work.
   Connect when you're ready: personify init
   See what it noticed:       personify rules
@@ -75,7 +85,9 @@ Nothing is connected yet, so it isn't learning from new work.
 
 exports[`init > all three steps, taking the recommended answers 1`] = `
 "Personify learns how you make the small calls when coding, so your agent
-does the work your way. Everything stays on this Mac.
+does the work your way. Everything stays on this Mac: nothing is uploaded
+unless you say yes to sharing; see exactly what's sent with
+\`personify share --preview\`.
 
 Step 1 of 3 · Learn from your past sessions
   Found 2 sessions in 1 repo. It keeps short notes of what you approved,
@@ -112,7 +124,9 @@ You're set. For the next few days it only learns: your agents work exactly as be
 
 exports[`init > answers it doesn't understand are asked again 1`] = `
 "Personify learns how you make the small calls when coding, so your agent
-does the work your way. Everything stays on this Mac.
+does the work your way. Everything stays on this Mac: nothing is uploaded
+unless you say yes to sharing; see exactly what's sent with
+\`personify share --preview\`.
 
 Step 1 of 3 · Learn from your past sessions
   Found 2 sessions in 1 repo. It keeps short notes of what you approved,

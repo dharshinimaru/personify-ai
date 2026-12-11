@@ -21,6 +21,7 @@ exports[`watch, doctor and the home line > doctor ticks what works and gives one
   "    Fix: personify statusline add",
   "✗ Last call: never",
   "    Fix: start a new agent session, then run personify doctor",
+  "Sharing: off",
   "",
   "6 to fix.",
 ]

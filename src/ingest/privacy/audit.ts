@@ -38,12 +38,24 @@ export interface BlockedReadEntry {
   reason?: string;
 }
 
-export type AuditEntry = FileReadEntry | ModelCallEntry | BlockedReadEntry;
+/** A send to the sharing endpoint, or a delete request. Never the payload or the address. */
+export interface ShareEntry {
+  ts: string;
+  kind: 'share';
+  result: 'sent' | 'failed' | 'refused' | 'gave_up' | 'deleted' | 'delete_failed';
+  status?: number;
+  /** Compressed size sent. */
+  bytes?: number;
+  error?: 'unreachable' | 'address_not_https' | 'unreadable_batch' | 'internal';
+}
+
+export type AuditEntry = FileReadEntry | ModelCallEntry | BlockedReadEntry | ShareEntry;
 
 export interface AuditLog {
   /** Throws ForbiddenPathError (after logging a blocked_read) for forbidden paths. */
   logFileRead(path: string, purpose: string): void;
   logModelCall(info: { model: string; purpose: string; payload: string }): void;
+  logShare(info: Omit<ShareEntry, 'ts' | 'kind'>): void;
   read(): AuditEntry[];
   /** Most recent I/O error swallowed by this log, if any. */
   readonly lastError: Error | undefined;
@@ -127,6 +139,10 @@ export function createAuditLog(opts?: { path?: string; now?: () => Date }): Audi
         sha256: createHash('sha256').update(redacted, 'utf8').digest('hex'),
         redactions,
       });
+    },
+
+    logShare(info) {
+      append({ ts: now().toISOString(), kind: 'share', ...info });
     },
 
     read() {

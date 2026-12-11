@@ -12,6 +12,7 @@ import { onPath } from "./connect.js";
 import { realDaemon, type DaemonControl } from "./daemonControl.js";
 import type { CliEnv } from "./env.js";
 import { hooksInstalled } from "./hooksState.js";
+import { sharingLine } from "./shareCmd.js";
 
 export interface DoctorDeps {
   daemon?: DaemonControl;
@@ -68,7 +69,7 @@ export async function doctorCommand(env: CliEnv, deps: DoctorDeps = {}): Promise
   checks.push(recent ? { ok: true, what: `Last call: ${when}` } : { ok: false, what: `Last call: ${when}`, fix: "start a new agent session, then run personify doctor" });
   const bad = checks.filter((c) => !c.ok).length;
   return {
-    lines: [...checks.flatMap((c) => (c.ok ? [`✓ ${c.what}`] : [`✗ ${c.what}`, `    Fix: ${c.fix}`])), "", bad ? `${bad} to fix.` : "Everything is working."],
+    lines: [...checks.flatMap((c) => (c.ok ? [`✓ ${c.what}`] : [`✗ ${c.what}`, `    Fix: ${c.fix}`])), sharingLine(env), "", bad ? `${bad} to fix.` : "Everything is working."],
     code: bad ? 1 : 0,
   };
 }

@@ -19,6 +19,7 @@ import type { Prompter } from "./io.js";
 import { redLinesStep, withCredentialLine } from "./redlines.js";
 import { persistLearned, scan } from "./scan.js";
 import { offerStatusLine } from "./statusLineCmd.js";
+import { askShare } from "./shareCmd.js";
 import { isForgotten } from "../engine/forgotten.js";
 import { disableLoginItem, plistPathFor, type LoginItemDeps } from "./loginItem.js";
 import { proposeTrust, readAgentPermissions } from "./agentSettings.js";
@@ -196,7 +197,7 @@ export async function runInit(deps: InitDeps): Promise<InitResult> {
 
   // Ctrl-C: whatever this run had connected so far is taken out again.
   let undo: (() => Promise<void>) | undefined;
-  const release = deps.onInterrupt?.(async () => {
+  let release = deps.onInterrupt?.(async () => {
     await undo?.();
     io.print("");
     io.print("Stopped. Nothing was connected; your agent settings are as they were.");
@@ -205,7 +206,9 @@ export async function runInit(deps: InitDeps): Promise<InitResult> {
 
   try {
     io.print("Personify learns how you make the small calls when coding, so your agent");
-    io.print("does the work your way. Everything stays on this Mac.");
+    io.print("does the work your way. Everything stays on this Mac: nothing is uploaded");
+    io.print("unless you say yes to sharing; see exactly what's sent with");
+    io.print("`personify share --preview`.");
     io.print();
     if (Number(checks.nodeVersion.split(".")[0]) < MIN_NODE && !nodeCheck(io, checks.nodeVersion)) return empty;
     const detection = await detect(env);
@@ -286,6 +289,10 @@ export async function runInit(deps: InitDeps): Promise<InitResult> {
       if (connect.connected.includes("claude_code")) await offerStatusLine(io, env, yes);
       if (deps.mcp && connect.connected.includes("claude_code")) await deps.mcp({ claude_code: true });
       io.print();
+      // The agents are connected and nothing is left to take back: Ctrl-C from here on just leaves.
+      release?.();
+      release = undefined;
+      if (await askShare(io, env, { yes })) io.print();
 
       store.setKv(CONNECTED_KEY, JSON.stringify(connectedAgents(env)));
       const on = kindRows(store, env.personifyDir).some((r) => r.state === "On");

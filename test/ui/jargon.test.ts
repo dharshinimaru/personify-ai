@@ -27,6 +27,7 @@ import { buildChecklist } from "../../src/engine/stopCheck.js";
 import { homeLines } from "../../src/ui/home.js";
 import { reviewSession, teachSession } from "../../src/ui/review.js";
 import { settingsCommand } from "../../src/cli/settingsCmd.js";
+import { askShare, shareCommand } from "../../src/cli/shareCmd.js";
 import { onText, stuckLine, suggestText, teachText, verySureText } from "../../src/ui/autoOn.js";
 import { kindRows } from "../../src/ui/kinds.js";
 import { announceKinds, dailyDigest } from "../../src/ui/notify.js";
@@ -225,6 +226,21 @@ describe("no jargon on any default screen", () => {
     const wipe = scriptedPrompter(["y", "n"]);
     const r = await forgetAll(t.env, wipe, { daemon });
     clean("forget all", [...wipe.out, ...r.lines].join("\n"));
+  });
+
+  it("sharing: the question, share, doctor", async () => {
+    t = tempHome();
+    mkdirSync(t.env.claudeDir, { recursive: true });
+    const asked = scriptedPrompter(["n"], { tty: true });
+    await askShare(asked, t.env);
+    clean("question", asked.out.join("\n"));
+    setUp(t.env).close();
+    const processEnv = {};
+    for (const args of [["status"], ["on"], ["status"], ["--preview"], ["off"], ["--preview"], ["--delete"], ["x"]]) {
+      const r = await shareCommand(args, t.env, { processEnv, url: "http://127.0.0.1:9/api/ingest" });
+      // The preview itself is the data, shown as it is; everything around it is plain.
+      clean(`share ${args.join(" ")}`, [...r.notes, ...(args[0] === "--preview" ? [] : r.lines)].join("\n"));
+    }
   });
 
   it("notifications and messages to the agent", () => {

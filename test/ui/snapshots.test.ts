@@ -82,7 +82,8 @@ describe("init", () => {
     const run = init(io);
     await tick();
     input.write("personify status\npersonify auto on all\ny\ny\n");
-    for (const answer of ["", "", "n"]) {
+    // Red lines, connect, and the sharing question.
+    for (const answer of ["", "", "n", "n"]) {
       await tick();
       input.write(`${answer}\n`);
     }

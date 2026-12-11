@@ -3,6 +3,7 @@
  * No accuracy claims: prediction is unproven, so live agreement (if any exists) is shown with its
  * sample size and labelled early.
  */
+import { sharingLine } from "./shareCmd.js";
 import { existsSync } from "node:fs";
 import { openSnapshotStore } from "../daemon/store.js";
 import { tildify } from "../ingest/privacy/paths.js";
@@ -38,6 +39,7 @@ export async function statusLines(env: CliEnv, daemon: DaemonControl = realDaemo
     `    Background   ${up ? `running on 127.0.0.1:${env.port}` : "not running (your agents work as usual)"}`,
   ];
   const login = startsAtLogin(env);
+  connected.push(`    ${sharingLine(env)}  (\`personify share status\`)`);
   connected.push(`    Starts at login  ${login === "unsupported" ? "not supported on this system yet" : login}`);
   const model = resolveLocalLlmConfig({ dir: env.personifyDir });
   connected.push(`    Local model  ${model.model} at ${model.url} (\`personify model\` checks it)`);

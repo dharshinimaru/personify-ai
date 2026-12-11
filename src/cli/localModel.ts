@@ -30,7 +30,7 @@ export function setupHint(s: LocalStatus): string[] {
       "  To learn rules from your history, install Ollama (https://ollama.com), then run:",
       `    ollama pull ${s.wanted}`,
       "    personify init",
-      "  Until then, hooks still work and it keeps watching. Nothing is sent anywhere.",
+      "  Until then, hooks still work and it keeps watching.",
     ];
   }
   if (s.kind === "no_model") {
@@ -40,7 +40,7 @@ export function setupHint(s: LocalStatus): string[] {
       "    personify init",
     ];
   }
-  return [`  Using ${s.model}, running on this machine. Nothing is sent anywhere.`];
+  return [`  Using ${s.model}, running on this machine.`];
 }
 
 /** Finds a local model, saves the choice, and returns a client for it (undefined if none is ready). */

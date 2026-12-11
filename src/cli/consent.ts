@@ -33,8 +33,9 @@ export function consentText(env: CliEnv): string[] {
     "",
     "  LOCAL-ONLY",
     `    - Everything lives under ${p(env.personifyDir)}. The background service listens on 127.0.0.1 only.`,
-    "    - Nothing is uploaded, to us or anyone. Redacted summaries are turned into rules by a",
-    "      model running on this machine.",
+    "    - Redacted summaries are turned into rules by a model running on this machine.",
+    "    - Nothing is uploaded unless you say yes to sharing; see exactly what's sent with",
+    "      `personify share --preview`.",
     `    - Every file read and model call is logged at ${p(env.auditPath)}.`,
     "    - Undo anytime: `personify disconnect` (disconnect your agents) or `personify forget --all` (wipe everything).",
   ];

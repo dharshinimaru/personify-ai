@@ -242,7 +242,7 @@ describe("no deletion surface", () => {
   it("log object exposes no delete, clear, truncate, or reset method", () => {
     const log = createAuditLog({ path: file });
     const names = Object.keys(log);
-    expect(names.sort()).toEqual(["lastError", "logFileRead", "logModelCall", "read"]);
+    expect(names.sort()).toEqual(["lastError", "logFileRead", "logModelCall", "logShare", "read"]);
     expect(names.filter((n) => /delete|clear|truncate|reset|remove|purge|wipe|forget/i.test(n))).toEqual([]);
   });
 });

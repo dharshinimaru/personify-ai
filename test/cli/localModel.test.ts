@@ -28,7 +28,7 @@ describe("localModelStep", () => {
     const out = io.out.join("\n");
     expect(out).toContain("https://ollama.com");
     expect(out).toContain("ollama pull qwen3.5:4b");
-    expect(out).toContain("Nothing is sent anywhere");
+    expect(out).toContain("hooks still work");
   });
 
   it("asks for a pull when the server has no model", async () => {

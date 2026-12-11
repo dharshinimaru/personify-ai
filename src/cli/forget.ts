@@ -10,6 +10,7 @@ import { existsSync, readdirSync, rmSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import Database from "better-sqlite3";
 import { openStore } from "../daemon/store.js";
+import { clearQueue, readShare, updateShare } from "../share/state.js";
 import { tildify } from "../ingest/privacy/paths.js";
 import type { CliEnv } from "./env.js";
 import { summaryFile } from "../v3/log.js";
@@ -46,6 +47,7 @@ export async function forgetAll(env: CliEnv, io: Prompter, opts: { yes?: boolean
   io.print("  - stop the Personify background service");
   io.print("  - disconnect Claude Code, Cursor and Codex (your other settings are kept)");
   io.print(`  - DELETE ${tildify(env.personifyDir, env.home)}: every rule, decision, setting and the audit log`);
+  if (readShare(env.personifyDir)?.installId) io.print("  What you already shared stays on the server. To delete it, first run: personify share --delete");
   if (!opts.yes && !(await io.confirm("Wipe everything?"))) return { lines: ["  Cancelled. Nothing was changed."], wiped: false };
 
   const lines: string[] = [];
@@ -185,6 +187,9 @@ export async function forgetRepo(env: CliEnv, io: Prompter, repo: string, opts: 
       const del = db.prepare("DELETE FROM rules WHERE id = ?");
       for (const r of ruleRows) del.run(r.id);
     })();
+    // Anything waiting to be shared was built before this; it is built again without the repo.
+    clearQueue(env.personifyDir);
+    updateShare(env.personifyDir, ({ sent: _s, lastBuiltAt: _b, ...rest }) => rest);
     for (const id of sessions) for (const f of [summaryFile(env.personifyDir, id), auditFile(env.personifyDir, id)]) rmSync(f, { force: true });
     // "Last active" and the day's counts named this repo.
     db.prepare("DELETE FROM kv WHERE key = 'ui:last-seen' AND value LIKE ?").run(`%"repo":${JSON.stringify(repo)}%`);

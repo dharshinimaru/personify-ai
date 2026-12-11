@@ -63,6 +63,9 @@ describe("a pasted block never answers the questions", () => {
     input.write("\n");
     await tick(300);
     input.write("n\n");
+    await tick(300);
+    expect(out.text()).toContain("Share? [Y/n]");
+    input.write("n\n");
     expect((await run).completed).toBe(true);
     io.close();
   });

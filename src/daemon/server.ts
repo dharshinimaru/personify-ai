@@ -33,6 +33,9 @@ import { endSession } from "../v3/log.js";
 import { withUserLine } from "./format/userLine.js";
 import { endLine, HEARD, noteCall, startLine } from "../ui/visible.js";
 import { saveAudit } from "../ui/audit.js";
+import { countError, errorCodeOf } from "../share/errors.js";
+import { shareTick } from "../share/send.js";
+import { makeEnv } from "../cli/env.js";
 import { announceKinds, dailyDigest } from "../ui/notify.js";
 import { ensureInstalled } from "../ui/autoOn.js";
 import { isCapped, reliability, verySure } from "../v3/autonomy.js";
@@ -549,7 +552,10 @@ function isEntryPoint(): boolean {
 }
 const isEntry = isEntryPoint();
 if (isEntry) {
-  const stamp = (m: string) => console.error(`${new Date().toISOString()} ${m}`);
+  const stamp = (m: string) => {
+    console.error(`${new Date().toISOString()} ${m}`);
+    countError(personifyHome(), errorCodeOf(m));
+  };
   const port = Number(process.env.PERSONIFY_PORT ?? DEFAULT_PORT);
   try {
     acquirePidfile();
@@ -579,6 +585,10 @@ if (isEntry) {
     };
     setTimeout(tick, 5_000).unref();
     setInterval(tick, 3_600_000).unref();
+    // Sharing, only if you said yes. On its own timer, away from every hook; it never throws.
+    const share = (): void => void shareTick(s, makeEnv());
+    setTimeout(share, 60_000).unref();
+    setInterval(share, 15 * 60_000).unref();
   }
   server.on("listening", () => stamp(`listening on 127.0.0.1:${port} pid=${process.pid}`));
   server.on("error", (e) => {

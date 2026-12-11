@@ -25,6 +25,7 @@ import { runInit } from "./init.js";
 import { realLoginItem } from "./loginItem.js";
 import { pauseCommand } from "./pauseCmd.js";
 import { redlinesCommand } from "./redlinesCmd.js";
+import { askShare, mayAskAfter, shareCommand } from "./shareCmd.js";
 import { replayCommand } from "./replayCmd.js";
 import { evalCommand } from "./eval.js";
 import { deepQuizCommand } from "./deepQuiz.js";
@@ -58,6 +59,7 @@ export const COMMANDS: Record<string, string> = {
   why: "the full reason for one call: why <number>",
   "on / off": "let it act for one kind, or stop: on done · off all",
   redlines: "what it will never decide for you",
+  share: "send usage numbers and redacted examples: share on | off | status | --preview | --delete",
   settings: "turning on by itself: settings auto-on on|off",
   statusline: "the line under Claude Code: statusline add | off",
   forget: "drop a rule it learned, for good: forget 3 · forget the bash one",
@@ -96,7 +98,30 @@ function usage(commands: Record<string, string> = COMMANDS, head = "usage: perso
 
 const runClaude = (args: string[]): void => void execFileSync("claude", args, { stdio: "ignore", timeout: 30_000 });
 
+/** Installs from before sharing existed are asked once, after a command typed at a terminal. */
+async function askOnce(command: string): Promise<void> {
+  const env = makeEnv(homedir());
+  if (!mayAskAfter(command, env, process.stdin.isTTY === true && process.stdout.isTTY === true)) return;
+  const io = readlinePrompter();
+  try {
+    io.print();
+    await askShare(io, env);
+  } finally {
+    io.close();
+  }
+}
+
 export async function main(argv: string[]): Promise<number> {
+  const code = await run(argv);
+  try {
+    await askOnce(argv[0] === "dev" ? (argv[1] ?? "help") : (argv[0] ?? "home"));
+  } catch {
+    /* the question must never fail the command that ran */
+  }
+  return code;
+}
+
+async function run(argv: string[]): Promise<number> {
   let [command = "home", ...rest] = argv;
   if (command === "dev") {
     const [sub, ...after] = rest;
@@ -188,6 +213,12 @@ export async function main(argv: string[]): Promise<number> {
       }
       print(["personify rules", "", ...listRulesLines(env)]);
       return 0;
+    }
+    case "share": {
+      const r = await shareCommand(rest, env);
+      if (r.notes.length) console.error(r.notes.join("\n"));
+      print(r.lines);
+      return r.code;
     }
     case "model": {
       const r = await modelCommand(rest, env);
