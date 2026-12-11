@@ -15,7 +15,7 @@
 
 export const SCHEMA_VERSION = 1;
 /** Bump when what is collected changes. */
-export const CONSENT_VERSION = 1;
+export const CONSENT_VERSION = 2; // 2: decision situation, options, strength, conditions and 24-hour outcome added
 /** The second yes, for their own words. */
 export const TEXT_CONSENT_VERSION = 1;
 export const MAX_WORDS = 200;
