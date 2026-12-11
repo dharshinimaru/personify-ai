@@ -19,6 +19,7 @@ import { printStatusLine } from "../statusline/line.js";
 import { statusLineSetup } from "./statusLineCmd.js";
 import { watchCommand } from "./watchCmd.js";
 import { doctorCommand } from "./doctorCmd.js";
+import { sessionAuditCommand } from "./sessionAuditCmd.js";
 import { inboxLines } from "./inbox.js";
 import { runInit } from "./init.js";
 import { realLoginItem } from "./loginItem.js";
@@ -50,6 +51,7 @@ export const COMMANDS: Record<string, string> = {
   "(nothing)": "home: today, and how far along each kind is",
   init: "set up in 3 steps (--yes takes the recommended choices)",
   log: "what it did, or would have done, and why",
+  audit: "everything it did in a session: audit · audit --list · audit 2 · audit --open",
   watch: "a live line for every call, for a spare terminal tab",
   doctor: "is it working? checks each part and says how to fix it",
   review: "tell it where it was right or wrong (`review --teach <kind>`: quick examples)",
@@ -82,7 +84,7 @@ export const DEV_COMMANDS: Record<string, string> = {
   inbox: "what's waiting for you, what was answered for you; `inbox clear` empties the held list",
   report: "what happened while you were away: decided as you, needs you, caught (`--hours N`)",
   away: "`away on|off`: while you're away, deny and queue what needs you so the agent keeps going (default off)",
-  audit: "count the signals in your history (corrections, done claims, questions, ...); read-only",
+  signals: "count the signals in your history (corrections, done claims, questions, ...); read-only",
   name: "the name personify uses for you in messages to the agent: `name <your name>`",
 };
 
@@ -129,6 +131,11 @@ export async function main(argv: string[]): Promise<number> {
       } finally {
         io.close();
       }
+    }
+    case "audit": {
+      const r = sessionAuditCommand(rest, env);
+      print(r.lines);
+      return r.code;
     }
     case "statusline": {
       if (!rest.length) {
@@ -263,7 +270,7 @@ export async function main(argv: string[]): Promise<number> {
       print([`personify will call you "${userName({ dir: env.personifyDir })}" in messages to the agent.`]);
       return 0;
     }
-    case "audit": {
+    case "signals": {
       const r = await auditCommand(env);
       print(r.lines);
       return r.code;

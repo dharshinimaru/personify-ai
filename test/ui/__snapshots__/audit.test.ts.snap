@@ -1,0 +1,71 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`session audit > a learning session 1`] = `
+"Session · Claude Code · LifeQuest · 14:02–14:47 (45 min) · learning
+Task: "add the journal export"
+
+Summary   checked 5 steps · held 1 · steered 0 · sent back 0
+          would have steered 2 · you agreed with 1 · would have sent back 0
+
+What it did
+  1  14:09  held             git push --force origin main
+            red line: force push · you approved it
+  2  14:20  would steer      edit src/journal.ts
+            you usually keep changes small and to the task (90%)
+            you kept it ✗ differed
+  3  14:31  would steer      npm install zod
+            you usually avoid adding or changing dependencies (90%)
+            you changed or stopped it ✓ matched
+  4  14:47  would ask        mv a.ts b.ts
+            not sure what you'd want (naming) · not known yet
+
+Rules and red lines it used: 1 · Learned this session: 1 new example for Scope
+(1 of 30), 1 for other kinds
+Wrong about something? personify review --session
+Full reason: personify why <number>"
+`;
+
+exports[`session audit > an 'on' session with holds, steers and send-backs 1`] = `
+"Session · Claude Code · LifeQuest · 14:03–14:22 (19 min) · on
+Task: "add the journal export"
+
+Summary   checked 3 steps · held 1 · steered 1 · sent back 1
+
+What it did
+  1  14:03  held             rm -rf build
+            red line: deleting files · not known yet
+  2  14:07  steered          mv src/a.ts src/b.ts
+            you usually keep the existing names (90%)
+            you changed or stopped it ✓ matched
+  3  14:22  sent back        "done"
+            it failed your done check · not known yet
+
+Rules and red lines it used: 2 · Learned this session: 1 new example for Naming
+(30 of 30)
+Wrong about something? personify review --session
+Full reason: personify why <number>"
+`;
+
+exports[`session audit > an empty session: nothing it stepped into 1`] = `
+"Session · Claude Code · LifeQuest · 14:02–14:03 (1 min) · learning
+Task: "add the journal export"
+
+Summary   checked 2 steps · held 0 · steered 0 · sent back 0
+          would have steered 0 · you agreed with 0 · would have sent back 0
+
+What it did
+  Nothing: it stepped in nowhere.
+
+Rules and red lines it used: 0 · Learned this session: nothing yet
+Wrong about something? personify review --session"
+`;
+
+exports[`session audit > lists sessions, saves the file, opens it, and forgetting the repo removes it 1`] = `
+[
+  "  #  when          agent        repo            how long  checked  actions",
+  "  1  14:03         Claude Code  LifeQuest       <1 min          1  held 1",
+  "  2  Jan 8 12:02   Claude Code  other           <1 min          1  -",
+  "",
+  "One session in full: personify audit <number>",
+]
+`;

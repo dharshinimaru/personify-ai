@@ -32,6 +32,7 @@ import { armFor } from "../v3/experiment.js";
 import { endSession } from "../v3/log.js";
 import { withUserLine } from "./format/userLine.js";
 import { endLine, HEARD, noteCall, startLine } from "../ui/visible.js";
+import { saveAudit } from "../ui/audit.js";
 import { announceKinds, dailyDigest } from "../ui/notify.js";
 import { ensureInstalled } from "../ui/autoOn.js";
 import { isCapped, reliability, verySure } from "../v3/autonomy.js";
@@ -359,6 +360,7 @@ function seenAndSaid(req: EventRequest, out: EventResponse, store: Store | undef
     }
     const repo = repoFromCwd(event.cwd, event.repo).repo;
     noteCall(store, dir, { at: now.toISOString(), agent: event.agent, ...(repo ? { repo } : {}) }, event.sessionId, now);
+    if (event.kind === "stop" || event.kind === "session_end") saveAudit(store, dir, event.sessionId, now);
     if (req.agent === "cursor") return out;
     const compacting = (req.payload as { source?: unknown } | null)?.source === "compact";
     const line = req.nativeEvent === "SessionStart" && !compacting ? startLine(store, dir) : req.nativeEvent === "Stop" ? endLine(store, dir, event.sessionId) : undefined;

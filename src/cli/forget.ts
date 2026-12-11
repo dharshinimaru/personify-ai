@@ -14,6 +14,7 @@ import { tildify } from "../ingest/privacy/paths.js";
 import type { CliEnv } from "./env.js";
 import { summaryFile } from "../v3/log.js";
 import type { Prompter } from "./io.js";
+import { auditFile } from "../ui/audit.js";
 import { matchRules } from "./rulesCmd.js";
 import { FORGOTTEN_KEY, rememberForgotten, type Forgotten } from "../engine/forgotten.js";
 import type { LoginItemDeps } from "./loginItem.js";
@@ -184,7 +185,9 @@ export async function forgetRepo(env: CliEnv, io: Prompter, repo: string, opts: 
       const del = db.prepare("DELETE FROM rules WHERE id = ?");
       for (const r of ruleRows) del.run(r.id);
     })();
-    for (const id of sessions) rmSync(summaryFile(env.personifyDir, id), { force: true });
+    for (const id of sessions) for (const f of [summaryFile(env.personifyDir, id), auditFile(env.personifyDir, id)]) rmSync(f, { force: true });
+    // "Last active" and the day's counts named this repo.
+    db.prepare("DELETE FROM kv WHERE key = 'ui:last-seen' AND value LIKE ?").run(`%"repo":${JSON.stringify(repo)}%`);
     return {
       lines: [`  Deleted ${decisionCount} decision${decisionCount === 1 ? "" : "s"} and ${ruleRows.length} rule${ruleRows.length === 1 ? "" : "s"} from "${repo}".`],
       deleted: true,

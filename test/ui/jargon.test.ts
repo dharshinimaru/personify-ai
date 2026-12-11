@@ -8,6 +8,7 @@ import { disconnect } from "../../src/cli/disconnect.js";
 import { doctorCommand } from "../../src/cli/doctorCmd.js";
 import { offerStatusLine, statusLineSetup } from "../../src/cli/statusLineCmd.js";
 import { watchCommand } from "../../src/cli/watchCmd.js";
+import { sessionAuditCommand } from "../../src/cli/sessionAuditCmd.js";
 import { forgetAll, forgetRule } from "../../src/cli/forget.js";
 import { errorLines, main } from "../../src/cli/index.js";
 import { runInit } from "../../src/cli/init.js";
@@ -176,6 +177,7 @@ describe("no jargon on any default screen", () => {
     const out: string[] = [];
     await watchCommand(t.env, { once: true, print: (l) => out.push(l), now: NOW });
     clean("watch", out.join("\n"));
+    for (const args of [[], ["--list"], ["2"], ["99"], ["x"]]) clean(`audit ${args.join(" ")}`, sessionAuditCommand(args, t.env, { now: NOW }).lines.join("\n"));
   });
 
   it("on and off, in every state", () => {

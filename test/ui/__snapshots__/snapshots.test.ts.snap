@@ -6,6 +6,7 @@ exports[`help > lists the everyday commands 1`] = `
   (nothing)       home: today, and how far along each kind is
   init            set up in 3 steps (--yes takes the recommended choices)
   log             what it did, or would have done, and why
+  audit           everything it did in a session: audit · audit --list · audit 2 · audit --open
   watch           a live line for every call, for a spare terminal tab
   doctor          is it working? checks each part and says how to fix it
   review          tell it where it was right or wrong (\`review --teach <kind>\`: quick examples)
@@ -26,6 +27,7 @@ usage: personify <command>
   (nothing)       home: today, and how far along each kind is
   init            set up in 3 steps (--yes takes the recommended choices)
   log             what it did, or would have done, and why
+  audit           everything it did in a session: audit · audit --list · audit 2 · audit --open
   watch           a live line for every call, for a spare terminal tab
   doctor          is it working? checks each part and says how to fix it
   review          tell it where it was right or wrong (\`review --teach <kind>\`: quick examples)

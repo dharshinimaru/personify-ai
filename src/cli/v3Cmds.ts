@@ -62,7 +62,8 @@ export function whyCommand(args: string[], env: CliEnv, now: Date = new Date()):
 export async function reviewCommand(args: string[], env: CliEnv, io: Prompter): Promise<number> {
   if (args[0] === "--teach") return teachCommand(args.slice(1), env, io);
   const only = args.length === 1 && /^#?\d+$/.test(args[0]!) ? Number(args[0]!.replace("#", "")) : undefined;
-  const want = only !== undefined ? undefined : sessionArg(args);
+  // `review --session` alone means the last one.
+  const want = only !== undefined ? undefined : args.length === 1 && args[0] === "--session" ? "last" : sessionArg(args);
   if (want === null) {
     io.print("usage: personify review [<number>] [--session last|<id>] | review --teach <kind>");
     return 1;

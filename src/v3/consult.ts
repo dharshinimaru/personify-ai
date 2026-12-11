@@ -144,6 +144,8 @@ interface Logged {
   suffix?: string;
   /** Said as a suggestion, by a kind that isn't proven: not scored, unless you review it. */
   suggested?: boolean;
+  /** The rule of yours that was quoted. */
+  rule?: string;
 }
 
 function log(d: ConsultDeps, event: AgentEvent, arm: "on" | "off", o: Logged): V3Record {
@@ -154,7 +156,7 @@ function log(d: ConsultDeps, event: AgentEvent, arm: "on" | "off", o: Logged): V
     sessionId: event.sessionId,
     ts: event.timestamp,
     context: o.context,
-    features: { ...(o.pred ? { level: o.pred.prior.level, n: Math.round(o.pred.prior.n * 10) / 10, kind_n: o.pred.prior.kindN } : {}), ...(o.suggested ? { suggested: 1 } : {}) },
+    features: { ...(o.pred ? { level: o.pred.prior.level, n: Math.round(o.pred.prior.n * 10) / 10, kind_n: o.pred.prior.kindN } : {}), ...(o.suggested ? { suggested: 1 } : {}), ...(o.rule ? { rule: o.rule } : {}) },
     options: ["proceed", "check"],
     source: "live",
     weight: SOURCE_WEIGHT.live,
@@ -527,7 +529,7 @@ async function onEvent(d: ConsultDeps, i: ConsultInput, st: SessionState, model:
           noteSteer(st, key);
           if (event.agent === "cursor") st.queued.push(text);
           else res.extra.push(text);
-          log(d, event, arm, { outcome: "steer", reason: record, kind: a.kind, context: a.context, pred, path, ms: done(), worth: true, suggested: may === "suggests" });
+          log(d, event, arm, { outcome: "steer", reason: record, kind: a.kind, context: a.context, pred, path, ms: done(), worth: true, suggested: may === "suggests", ...(may === "on" ? { rule: rulesFor(d.store, a.kind, event.repo)[0]?.id } : {}) });
           return res;
         }
         log(d, event, arm, { outcome: "proceed", reason: "would steer; held back by noise control", kind: a.kind, context: a.context, pred, path, ms: done(), worth: true });
