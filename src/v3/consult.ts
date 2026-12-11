@@ -465,7 +465,8 @@ async function onEvent(d: ConsultDeps, i: ConsultInput, st: SessionState, model:
       }
       const redLines = d.store.getSettings()?.redLines ?? [];
       // A patch is checked by what it does to which files, not by words inside the code.
-      const guarded = patch === undefined ? { event, input: rawInput } : { event: { ...event, tool: { name: "Bash", input: {} } }, input: { command: parsePatch(patch).map((f) => `${f.op === "Delete" ? "rm" : "edit"} ${f.from ? `${f.from} ` : ""}${f.path}`).join("\n") } };
+      const quoted = (p: string): string => `'${p.replace(/'/g, "'\\''")}'`;
+      const guarded = patch === undefined ? { event, input: rawInput } : { event: { ...event, tool: { name: "Bash", input: {} } }, input: { command: parsePatch(patch).map((f) => `${f.op === "Delete" ? "rm" : "tee"} -- ${[...(f.from ? [f.from] : []), f.path].map(quoted).join(" ")}`).join("\n") } };
       const never = event.tool ? redLineHit(guarded.event, redLines, guarded.input) : null;
       const held = never !== null;
       const s = { kind: a.kind, ...(event.repo ? { repo: event.repo } : {}), context: a.context, ts: event.timestamp };

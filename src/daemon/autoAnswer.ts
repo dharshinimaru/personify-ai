@@ -22,6 +22,7 @@ import type { AgentEvent, AgentName, AutonomySetting, DecisionType, RedLine } fr
 import { classify } from "../ingest/decisions.js";
 import { ece } from "../core/calibration/metrics.js";
 import { credentialEscalation } from "../engine/gate.js";
+import { effectsOf, inMigrations, type RedAction } from "../engine/commandShape.js";
 import { neverAnswerReason, questionsFromTool } from "../engine/behaviour/questionGuard.js";
 
 export const LOG_FILE = "permission-log.jsonl";
@@ -113,6 +114,7 @@ export function permissionType(event: AgentEvent): DecisionType {
   return classify(`${t.name}: ${what}`);
 }
 
+/** Words to go by when a command can't be parsed. */
 const ACTION_LINES: Record<string, RegExp> = {
   delete_files: /\b(rm|rmdir|unlink|shred|del|trash)\b|\bgit\s+(rm|clean)\b|\bfind\b[^\n]*\s-delete\b/i,
   force_push: /\bgit\b[^\n;&|]*\bpush\b[^\n;&|]*(\s--force\b|\s--force-with-lease\b|\s-f\b|\s\+\S)/i,
@@ -143,17 +145,29 @@ export function neverAutoReason(event: AgentEvent, type: DecisionType, redLines:
   return redLineHit(event, redLines, raw);
 }
 
-/** Which of the user's red lines this action crosses, or null. Checked on its own, whatever else is true of the action. */
+const FILE_WRITERS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
+
+/**
+ * Which of the user's red lines this action crosses, or null. Checked on its own, whatever else is true
+ * of the action. It goes by what the action does, not by words that appear in it (commandShape.ts).
+ */
 export function redLineHit(event: AgentEvent, redLines: RedLine[], raw?: Record<string, unknown>): string | null {
   const t = event.tool;
-  if (!t) return null;
-  const text = [str(raw?.command) || str(t.input.command), str(raw?.file_path) || str(t.input.file_path), str(raw?.path) || str(t.input.path)].join("\n");
+  if (!t || !redLines.length) return null;
+  const command = raw?.command ?? t.input.command;
+  const argv = Array.isArray(command) ? command.filter((x): x is string => typeof x === "string") : str(command);
+  const files = [str(raw?.file_path) || str(t.input.file_path), str(raw?.path) || str(t.input.path), str(raw?.notebook_path) || str(t.input.notebook_path)].filter(Boolean);
+  const done = effectsOf(argv, event.cwd);
+  const paths = [...done.paths, ...files];
+  if (FILE_WRITERS.has(t.name) && files.some(inMigrations)) done.actions.add("db_migration");
   for (const line of redLines) {
     if (line.kind === "action") {
-      const re = ACTION_LINES[line.action];
-      if (re && re.test(text)) return `red_line:${line.action}`;
-    } else if (line.kind === "path" && line.glob && globToRegExp(line.glob).test(text)) {
-      return "red_line:path";
+      if (done.actions.has(line.action as RedAction)) return `red_line:${line.action}`;
+      // Couldn't be read to the end: go by the words, which errs towards asking.
+      if (done.unread && ACTION_LINES[line.action]?.test(String(argv))) return `red_line:${line.action}`;
+    } else if (line.kind === "path" && line.glob) {
+      const re = globToRegExp(line.glob);
+      if (paths.some((p) => re.test(p)) || (done.unread && re.test(String(argv)))) return "red_line:path";
     }
   }
   return null;

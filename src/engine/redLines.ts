@@ -11,6 +11,8 @@
  * untouched here.
  */
 
+import { underTemp } from "./tempPaths.js";
+
 export interface CredentialRule {
   name: string;
   /** Tested against one path, or, for the two command rules, against a command name. */
@@ -56,18 +58,22 @@ function addPath(t: Touched, arg: string): void {
 
 // ─── shell ───────────────────────────────────────────────────────────
 
-interface Word {
+export interface Word {
   text: string;
   /** A redirection operator rather than a word. */
   op?: boolean;
 }
 
-/** Splits into simple commands. Substitutions are read as commands of their own. */
-function split(src: string, t: Touched, depth: number): Word[][] {
+/**
+ * Splits into simple commands. Substitutions are handed to `sub`, to be read as commands of their own.
+ * `before[i]` collects the separators ("&&", "|", "(" ...) written before command i.
+ */
+export function split(src: string, sub: (inner: string) => void, before: string[] = []): Word[][] {
   const commands: Word[][] = [];
   let words: Word[] = [];
   let cur = "";
   let inWord = false;
+  let seps = "";
   const endWord = (): void => {
     if (inWord) words.push({ text: cur });
     cur = "";
@@ -75,7 +81,11 @@ function split(src: string, t: Touched, depth: number): Word[][] {
   };
   const endCommand = (): void => {
     endWord();
-    if (words.length) commands.push(words);
+    if (words.length) {
+      commands.push(words);
+      before.push(seps);
+      seps = "";
+    }
     words = [];
   };
   /** Reads `$( … )` starting at the "(", returns the index after it. */
@@ -86,12 +96,12 @@ function split(src: string, t: Touched, depth: number): Word[][] {
       if (src[j] === "(") level++;
       else if (src[j] === ")" && --level === 0) break;
     }
-    shell(src.slice(open + 1, j), t, depth + 1);
+    sub(src.slice(open + 1, j));
     return j + 1;
   };
   const backtick = (open: number): number => {
     const end = src.indexOf("`", open + 1);
-    shell(src.slice(open + 1, end < 0 ? src.length : end), t, depth + 1);
+    sub(src.slice(open + 1, end < 0 ? src.length : end));
     return end < 0 ? src.length : end + 1;
   };
   let i = 0;
@@ -129,10 +139,12 @@ function split(src: string, t: Touched, depth: number): Word[][] {
     } else if (c === "<" || c === ">") {
       if (/^\d$/.test(cur)) [cur, inWord] = ["", false];
       endWord();
+      const from = i;
       while (/[<>&|]/.test(src[i] ?? "")) i++;
-      words.push({ text: c, op: true });
+      words.push({ text: src.slice(from, i), op: true });
     } else if (/[;|&\n\r()]/.test(c)) {
       endCommand();
+      seps += c;
       i++;
     } else if (c === " " || c === "\t") {
       endWord();
@@ -151,7 +163,7 @@ const SHELLS = new Set(["bash", "sh", "zsh", "dash", "ksh", "fish"]);
 const INTERPRETER = /^(?:python[\d.]*|node|deno|bun|ruby|perl|tsx|ts-node|php)$/;
 
 /** Takes heredoc bodies out: what a command writes is not what it does, unless a shell or interpreter reads it. */
-function heredocs(src: string, t: Touched, depth: number): string {
+export function heredocs(src: string, on: { shell(text: string): void; script(text: string, lang: string): void; patch?(text: string): void }): string {
   const lines = src.split("\n");
   const kept: string[] = [];
   for (let i = 0; i < lines.length; i++) {
@@ -166,10 +178,15 @@ function heredocs(src: string, t: Touched, depth: number): string {
       // Written to a file that the same command then runs: it counts as run.
       const file = />{1,2}\s*["']?([^\s"'<>|;&]+)/.exec(line)?.[1]?.replace(/^.*\//, "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
       const run = file ? new RegExp(`(?:^|[\\s;&|])(bash|sh|zsh|node|tsx|python[\\d.]*|ruby)\\s+(?:-\\S+\\s+)*\\S*${file}(?![\\w.])`, "m").exec(lines.slice(i + 1).join("\n"))?.[1] : undefined;
-      if (reader.some((w) => SHELLS.has(w) || w === "ssh") || (run && SHELLS.has(run))) shell(text, t, depth + 1);
-      else if (reader.some((w) => INTERPRETER.test(w)) || run) script(text, t, depth + 1);
+      if (reader.includes("apply_patch")) on.patch?.(text);
+      // `cat <<X | sh`, or written to a file that is then run by its own name.
+      const piped = /\|\s*(?:sudo\s+)?(?:bash|sh|zsh)\b/.test(line.slice(m.index));
+      const direct = file ? new RegExp(`(?:^|[;&|]\\s*)(?:\\./|/\\S*/)${file}(?![\\w.])`, "m").test(lines.slice(i + 1).join("\n")) : false;
+      const lang = reader.find((w) => INTERPRETER.test(w)) ?? run;
+      if (piped || direct || reader.some((w) => SHELLS.has(w) || w === "ssh") || (run && SHELLS.has(run))) on.shell(text);
+      else if (lang) on.script(text, lang);
       // An unquoted heredoc still runs its substitutions.
-      else if (!m[1] && !m[2]) for (const s of text.matchAll(/\$\(([^()]*)\)|`([^`]*)`/g)) shell(s[1] ?? s[2] ?? "", t, depth + 1);
+      else if (!m[1] && !m[2]) for (const s of text.matchAll(/\$\(([^()]*)\)|`([^`]*)`/g)) on.shell(s[1] ?? s[2] ?? "");
     }
   }
   return kept.join("\n");
@@ -272,10 +289,17 @@ function command(words: Word[], t: Touched, piped: boolean, depth: number): void
 
 function shell(src: string, t: Touched, depth = 0): void {
   if (depth > MAX_DEPTH || !src) return;
-  const body = heredocs(src, t, depth);
-  const commands = split(body, t, depth);
+  const body = heredocs(src, { shell: (x) => shell(x, t, depth + 1), script: (x) => script(x, t, depth + 1) });
+  const commands = split(body, (x) => shell(x, t, depth + 1));
   const piped = /\|\s*(?:sudo\s+)?xargs\b/.test(body);
   for (const words of commands) command(words, t, piped, depth);
+}
+
+/** The paths one command opens: not text it prints, searches for or records as a message. */
+export function argvPaths(argv: string[]): string[] {
+  const t: Touched = { paths: [], commands: new Set() };
+  command(argv.map((text) => ({ text })), t, false, 0);
+  return t.paths;
 }
 
 // ─── scripts handed to an interpreter ────────────────────────────────
@@ -333,6 +357,17 @@ function fromDescription(description: string, t: Touched): void {
   else if (/^(?:Read|Edit|Write|MultiEdit|NotebookEdit|Grep|Glob)$/.test(m[1]!)) addPath(t, m[2]!);
 }
 
+/** A personify folder inside a temp copy (a test or demo home) holds nothing of the user's. */
+function throwaway(path: string, action: { description: string; input?: Record<string, unknown> }): boolean {
+  if (underTemp(path)) return true;
+  const raw = action.input?.command;
+  const text = typeof raw === "string" ? raw : action.description.replace(/^\s*\w+:\s*/, "");
+  // `cd /tmp/copy && ls .personify`: relative to the copy, as long as nothing moves again.
+  const first = /^\s*cd\s+["']?([^\s"';&|]+)["']?\s*(?:&&|;|\n)/.exec(text);
+  const moves = text.match(/(?:^|[;&|\n(])\s*(?:cd|pushd)\b/g)?.length ?? 0;
+  return !!first && moves === 1 && underTemp(first[1]!) && !/^[/~$]|\.\./.test(path);
+}
+
 export function matchRedLine(
   action: { tool?: string; description: string; input?: Record<string, unknown> },
   rules: CredentialRule[] = DEFAULT_CREDENTIAL_RULES,
@@ -346,7 +381,7 @@ export function matchRedLine(
         ? t.commands.has(r.name) || [...t.commands].some((c) => c.startsWith("keychain:") && r.pattern.test(c.slice(9)))
         : r.name === "env_dump"
           ? t.commands.has(r.name)
-          : t.paths.some((p) => r.pattern.test(p));
+          : t.paths.some((p) => r.pattern.test(p) && !(r.name === "personify_dir" && throwaway(p, action)));
     if (hit) return { matched: true, rule: r.name };
   }
   return { matched: false };
