@@ -41,7 +41,10 @@ import { answerReason, neverAnswerReason, pastAnswers, questionCategory, questio
 import { recordTurnFeedback, stampAgentFiles } from "./turnFeedback.js";
 import { consult } from "../v3/consult.js";
 import { armFor } from "../v3/experiment.js";
-import { labelWork, markSentBack, openWork, type WorkStop } from "./behaviour/workLive.js";
+import { labelWork, markSentBack, markSuggested, openWork, type WorkStop } from "./behaviour/workLive.js";
+import { suggests } from "../v3/autonomy.js";
+import { trustLevel } from "../daemon/trust.js";
+import { clip } from "../ui/style.js";
 
 export interface EngineDeps {
   store: Store;
@@ -55,6 +58,8 @@ export interface EngineDeps {
   name?: string;
   /** Scores multiple-choice questions (tests). Default: the same local model as `llm`. */
   scoring?: ScoringEngine;
+  /** Set for a session in the experiment's off arm: nothing is suggested either. */
+  off?: boolean;
 }
 
 const ALLOW: HookAction = { action: "allow" };
@@ -143,6 +148,13 @@ function shadow(
   return track(scoreShadow({ store: d.store, llm: d.llm }, event, f, agentSummary, opts.over));
 }
 
+/** On to suggest only: a one-line correction or a note to you. Claude Code, never the off arm. */
+function suggesting(d: EngineDeps, event: AgentEvent, key: string, category: DecisionType): boolean {
+  return !d.off && event.agent === "claude_code" && suggests(d.store, key) && trustLevel(d.store, category, event.repo) !== "always_me";
+}
+
+const quoted = (name: string, rule: string | undefined): string => (rule ? `${name}'s rule: "${clip(redactSummary(rule, 120), 120)}".` : `${name} would likely object.`);
+
 /** A fresh, unscored guess in the behaviour log. */
 function open(
   d: EngineDeps,
@@ -188,7 +200,7 @@ const name = (d: EngineDeps): string => d.name ?? userName();
 function workStop(d: EngineDeps, event: AgentEvent, input: Record<string, unknown>, info: RepoInfo, isAsk: boolean): WorkStop | null {
   try {
     const engine = d.scoring ?? (d.llm ? new OllamaScoringEngine(d.llm) : undefined);
-    const work = openWork(d.store, event, input, info.root, engine, name(d), isAsk);
+    const work = openWork(d.store, event, input, info.root, engine, name(d), isAsk, d.off === true);
     if (work) void track(work.verdict.catch(() => undefined));
     return work;
   } catch {
@@ -201,6 +213,11 @@ async function withWork(d: EngineDeps, action: HookAction, work: WorkStop | null
   if (!work?.mayAct) return action;
   const reason = await within(work.verdict, d.deadlineMs ?? 3000);
   if (!reason) return action;
+  if (work.suggest) {
+    if (action.action !== "allow") return action;
+    markSuggested(d.store, work.record.id);
+    return { action: "inform", message: reason };
+  }
   markSentBack(d.store, work.record.id, reason);
   return { action: "deny", reason: action.action === "deny" ? `${action.reason}\n\n${reason}` : reason };
 }
@@ -223,7 +240,8 @@ async function onDoneClaim(d: EngineDeps, event: AgentEvent, input: Record<strin
   }
   const blockedThisTurn = alreadyActed(d, event.sessionId, "done").length > 0;
   const { record, on } = open(d, event, input, "done", "done_ness");
-  const mayAct = on && !stopHookActive && !blockedThisTurn;
+  const suggest = !on && !stopHookActive && suggesting(d, event, "done_ness", "done_ness");
+  const mayAct = (on && !stopHookActive && !blockedThisTurn) || suggest;
   const result = shadow(d, event, f, summary, { force: mayAct });
   const judged = track(result.then(async (s) => (s ? { p: await scored(d, record, s.pObject, { ruleIds: s.ruleIds }), ruleIds: s.ruleIds } : undefined)));
   if (!mayAct) return checklist;
@@ -233,6 +251,12 @@ async function onDoneClaim(d: EngineDeps, event: AgentEvent, input: Record<strin
   const goal = splitGoal(d.store.getTask(taskIdFor(event.sessionId))?.goal ?? "").goal;
   const rules = doneReasonRules(d.store, event.repo, info.root, goal, act.editedPaths, verdict.ruleIds);
   if (rules.length === 0) return checklist; // nothing of the user's to point at
+  if (suggest) {
+    if (checklist.action !== "allow") return checklist;
+    // What you do next is shaped by the note, so this one isn't scored.
+    saveScore(d.store, record.id, { live: true });
+    return { action: "inform", message: `Personify (suggestion): this may not be finished. ${quoted(name(d), rules[0]!.text)}` };
+  }
   const reason = doneReason(name(d), rules);
   acted(d, record.id, reason);
   return { action: "deny", reason };
@@ -313,7 +337,8 @@ async function onChange(d: EngineDeps, event: AgentEvent, raw: unknown, info: Re
   const what = describeChange(event);
   const repeated = alreadyActed(d, event.sessionId, "objection").some((r) => r.what === what);
   const { record, on } = open(d, event, input, "objection", category, { what });
-  const mayAct = on && !repeated; // never the same block twice: if the agent insists, the user sees it
+  const suggest = !on && !repeated && suggesting(d, event, behaviourKey("objection", category), category);
+  const mayAct = (on && !repeated) || suggest; // never the same block twice: if the agent insists, the user sees it
   const rules = selectActiveRules(d.store.listRules({ activeOnly: true }).filter((r) => r.decisionType === category), event.repo, 8);
   const path = changedPath(event);
   const times = path ? userRewrites(d.store, event.repo, path) : 0;
@@ -327,6 +352,10 @@ async function onChange(d: EngineDeps, event: AgentEvent, raw: unknown, info: Re
   if (!verdict || verdict.p < record.threshold) return ALLOW;
   const cited = objectionRules(d.store, category, event.repo, info.root, verdict.ruleIds);
   if (cited.length === 0) return ALLOW;
+  if (suggest) {
+    saveScore(d.store, record.id, { live: true });
+    return { action: "inject", context: `Personify (suggestion): check this before going on. ${quoted(name(d), cited[0]!.text)}`, v3: true };
+  }
   const reason = objectionReason(name(d), cited, note);
   acted(d, record.id, reason);
   return { action: "deny", reason };
@@ -339,7 +368,7 @@ async function handleCore(rawEvent: AgentEvent, raw: unknown, off = false): Prom
     const event: AgentEvent = info.repo ? { ...rawEvent, repo: info.repo } : rawEvent;
     let d = getDeps();
     // The experiment's off arm: with nothing switched on, every behaviour only watches.
-    if (d && off) d = { ...d, store: { ...d.store, listBehaviourModes: () => [] } };
+    if (d && off) d = { ...d, off: true, store: { ...d.store, listBehaviourModes: () => [] } };
     // Idempotent (same event id): keeps the activity log complete even if the caller didn't store it.
     if (d && (event.kind === "pre_tool" || event.kind === "file_edit" || event.kind === "prompt_submit")) {
       try {

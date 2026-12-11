@@ -31,6 +31,8 @@ import { repoFromCwd } from "../engine/repoScope.js";
 import { armFor } from "../v3/experiment.js";
 import { endSession } from "../v3/log.js";
 import { announceKinds, dailyDigest } from "../ui/notify.js";
+import { ensureInstalled } from "../ui/autoOn.js";
+import { isCapped, reliability, verySure } from "../v3/autonomy.js";
 import { logAnswered } from "../v3/consult.js";
 import { markPaused } from "../ui/paused.js";
 import { buildReinjectContext } from "./contextKeeper.js";
@@ -226,6 +228,13 @@ export function autoCandidate(event: AgentEvent, payload: unknown, store: Store 
   }
 }
 
+/** A type that is only on "when very sure" answers just the scores your past answers back up. */
+export function sureEnough(store: Store, dir: string | null, agent: AgentName, type: DecisionType): ((p: number) => boolean) | undefined {
+  if (!isCapped(store, agent, type)) return undefined;
+  const bins = dir ? reliability(readRecords(dir, agent), type) : [];
+  return (p) => verySure(bins, p);
+}
+
 /** Did you turn this kind on, for this agent, here? */
 export function isOn(store: Store, agent: AgentName, type: DecisionType, repo?: string): boolean {
   const modes = store.listBehaviourModes().filter((m) => m.name === permissionModeKey(agent, type));
@@ -249,7 +258,7 @@ async function otherAgentPermission(raw: AgentEvent, req: EventRequest, action: 
     if (event.kind === "permission_request" && action.action !== "allow") return null;
     const autoType = autoCandidate(event, payload, store, { ...deps, dogfood: tracker });
     if (autoType && Date.now() - started < AUTO_BUDGET_MS) {
-      if (await tracker.answerPermission(event, payload)) {
+      if (await tracker.answerPermission(event, payload, undefined, sureEnough(store!, tracker.logDir, raw.agent, autoType as DecisionType))) {
         deps.log?.(`auto-answered permission type=${autoType} agent=${raw.agent}`);
         noteAnswered(store!);
         logAnswered(store!, event);
@@ -277,10 +286,10 @@ function sessionEnded(event: AgentEvent, store: Store | undefined, deps: HandleD
   if (event.kind === "session_end") {
     endSession(store, dir, event.sessionId);
     dailyDigest(store, notifier, deps.now?.() ?? new Date());
-    announceKinds(store, deps.dogfood?.logDir ?? dir, notifier);
+    announceKinds(store, deps.dogfood?.logDir ?? dir, notifier, deps.now?.() ?? new Date());
   } else {
     // Off the hook's path: it never waits for this.
-    setImmediate(() => announceKinds(store, deps.dogfood?.logDir ?? dir, notifier));
+    setImmediate(() => announceKinds(store, deps.dogfood?.logDir ?? dir, notifier, deps.now?.() ?? new Date()));
   }
 }
 
@@ -372,7 +381,7 @@ export async function handleEvent(
     if (autoType && deps.dogfood) {
       if (action.action === "allow" && Date.now() - started < AUTO_BUDGET_MS) {
         asked = true;
-        if (await deps.dogfood.answerPermission(event, req.payload)) {
+        if (await deps.dogfood.answerPermission(event, req.payload, undefined, sureEnough(store!, deps.dogfood.logDir, "claude_code", autoType as DecisionType))) {
           deps.log?.(`auto-answered permission type=${autoType}`);
           noteAnswered(store!);
           logAnswered(store!, event);
@@ -518,7 +527,23 @@ if (isEntry) {
   } catch {
     store = undefined;
   }
-  const server = startServer({ port, log: stamp, store, dogfood: loadDogfood({ log: stamp, store }) });
+  const dogfood = loadDogfood({ log: stamp, store });
+  const server = startServer({ port, log: stamp, store, dogfood });
+  // Day 3 comes round whether or not an agent is running: look once an hour too.
+  if (store) {
+    const s = store;
+    const tick = (): void => {
+      try {
+        if (!s.getSettings()) return; // `init` hasn't run
+        ensureInstalled(s);
+        announceKinds(s, dogfood?.logDir ?? personifyHome(), defaultNotifier);
+      } catch {
+        stamp("hourly check failed");
+      }
+    };
+    setTimeout(tick, 5_000).unref();
+    setInterval(tick, 3_600_000).unref();
+  }
   server.on("listening", () => stamp(`listening on 127.0.0.1:${port} pid=${process.pid}`));
   server.on("error", (e) => {
     stamp(`server error: ${(e as Error).message}`);

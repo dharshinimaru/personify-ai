@@ -16,6 +16,8 @@ import { sizeOf, summarize, WORK_TOOLS } from "../../ingest/workLabels.js";
 import { consented } from "../turnFeedback.js";
 import { changedSince, isShellWrite, type GitFile, type GitSnapshot } from "../../ingest/gitTurns.js";
 import { loadSession } from "../../v3/session.js";
+import { suggests } from "../../v3/autonomy.js";
+import { trustLevel } from "../../daemon/trust.js";
 import { thresholdFor } from "./ledger.js";
 import { markPaused } from "../../ui/paused.js";
 import { applyWork, mayActOnWork, scoreWork, sentBack, WORK_KEY, workCalibrator, workEvidence, workMode, workPrior, workReason } from "./work.js";
@@ -79,6 +81,8 @@ export interface WorkStop {
   /** Resolves with the reason to send the agent back, or undefined. Only meaningful when `mayAct`. */
   verdict: Promise<string | undefined>;
   mayAct: boolean;
+  /** Suggests only: what it finds is said to you, and nothing is sent back. */
+  suggest?: boolean;
 }
 
 /** null when this turn changed nothing, or the repo was never included. */
@@ -90,6 +94,8 @@ export function openWork(
   engine: ScoringEngine | undefined,
   name: string,
   isQuestion: boolean,
+  /** The experiment's off arm: only watch. */
+  off = false,
 ): WorkStop | null {
   if (!consented(store, root)) return null;
   const found = turnChange(store.listEventsBySession(event.sessionId), root!, loadSession(store, event.sessionId).git);
@@ -112,7 +118,8 @@ export function openWork(
   };
   store.upsertWork(record);
   // Sent back once per turn, never on a question, and only Claude Code can be sent back.
-  const mayAct = mode === "auto" && event.agent === "claude_code" && input.stop_hook_active !== true && !before?.auto && !isQuestion;
+  const suggest = mode !== "auto" && !off && suggests(store, WORK_KEY) && trustLevel(store, "scope", event.repo) !== "always_me";
+  const mayAct = (mode === "auto" || suggest) && event.agent === "claude_code" && input.stop_hook_active !== true && !before?.auto && !isQuestion;
   if (!engine) return { record, mayAct: false, verdict: Promise.resolve(undefined) };
 
   const others = store.listWork().filter((r) => r.id !== id);
@@ -126,9 +133,17 @@ export function openWork(
     // After a block the turn keeps the score it was blocked on.
     if (!latest.auto) store.upsertWork({ ...latest, raw, p, held });
     if (!mayAct || held || p < record.threshold!) return undefined;
-    return workReason(name, prior, rules.slice(0, 2));
+    if (!suggest) return workReason(name, prior, rules.slice(0, 2));
+    const w = prior.worst!;
+    return `Personify (suggestion): you often send back changes to ${w.pattern} (${Math.round(w.bad)} of ${Math.round(w.n)}).`;
   })();
-  return { record, mayAct, verdict };
+  return { record, mayAct, verdict, ...(suggest ? { suggest } : {}) };
+}
+
+/** A suggestion was shown for this turn: what you do next was shaped by it, so it isn't scored. */
+export function markSuggested(store: Store, id: string): void {
+  const r = store.getWork(id);
+  if (r) store.upsertWork({ ...r, live: true });
 }
 
 export function markSentBack(store: Store, id: string, reason: string): void {

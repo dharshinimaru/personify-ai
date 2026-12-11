@@ -1,3 +1,4 @@
+import { setAutoOn } from "../../src/v3/autonomy.js";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Notifier } from "../../src/daemon/escalate.js";
 import { announceKinds, dailyDigest, digestText } from "../../src/ui/notify.js";
@@ -44,9 +45,10 @@ describe("daily digest", () => {
 });
 
 describe("ready and paused", () => {
-  it("says a kind is ready once, with the command", () => {
+  it("with auto-on off: says a kind is ready once, with the command", () => {
     t = tempHome();
     const store = setUp(t.env);
+    setAutoOn(store, false);
     const { notes, notifier } = recorder();
     announceKinds(store, t.env.personifyDir, notifier);
     expect(notes).toEqual([]);

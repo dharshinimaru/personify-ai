@@ -37,6 +37,8 @@ import { CONNECTED_KEY, connectedAgents } from "../ui/home.js";
 import { kindRows } from "../ui/kinds.js";
 import { plural } from "../ui/words.js";
 import { signalBreakdown } from "../ingest/decisions.js";
+import { autoOnEnabled } from "../v3/autonomy.js";
+import { ensureInstalled } from "../ui/autoOn.js";
 
 export const USER_ID = "local";
 
@@ -107,15 +109,18 @@ export interface DoneInfo {
   connect: ConnectResult | undefined;
   /** Something was already on from before. */
   on?: boolean;
+  /** `settings auto-on` (default on). */
+  autoOn?: boolean;
 }
 
-export function doneScreen({ connect, on = false }: DoneInfo): string[] {
+export function doneScreen({ connect, on = false, autoOn = true }: DoneInfo): string[] {
   if ((connect?.connected ?? []).length === 0) {
     return ["Nothing is connected yet, so it isn't learning from new work.", "  Connect when you're ready: personify init", "  See what it noticed:       personify rules"];
   }
   return [
     on ? "You're set. What you turned on stays on; everything else is still only learned." : "You're set. For the next few days it only learns: your agents work exactly as before.",
     ...(connect?.daemon === "failed" ? ["  The background service isn't running, so nothing is being learned yet. Run: personify init"] : []),
+    ...(autoOn ? ["  Each kind turns on by itself once it has proven it matches you. You'll be told."] : []),
     '  Once a day: "Today: 41 calls. It agreed with you 39 times."',
     "  See it any time: personify",
   ];
@@ -279,7 +284,8 @@ export async function runInit(deps: InitDeps): Promise<InitResult> {
 
       store.setKv(CONNECTED_KEY, JSON.stringify(connectedAgents(env)));
       const on = kindRows(store, env.personifyDir).some((r) => r.state === "On");
-      for (const l of doneScreen({ connect, on })) io.print(l);
+      if (connect.connected.length) ensureInstalled(store);
+      for (const l of doneScreen({ connect, on, autoOn: autoOnEnabled(store) })) io.print(l);
       return { completed: true, connect, rules: scanned.rules.length, decisions: scanned.decisions.length, includedRepos: consent.includedRepos };
     } finally {
       store.close();

@@ -42,7 +42,8 @@ import { preflight } from "./preflight.js";
 import { loadRecords, SOURCE_WEIGHT, type V3Outcome, type V3Record } from "./record.js";
 import { loadSession, mayPlainSteer, noteSteer, saveSession, type SessionState } from "./session.js";
 import { DECISION_KINDS, KIND_LABEL, kindOf, kindOfAction, type DecisionKind } from "./taxonomy.js";
-import { earned } from "./trust.js";
+import { earned, kindAsType } from "./trust.js";
+import { suggestsKind } from "./autonomy.js";
 import { HABIT, labelOfKind, plural } from "../ui/words.js";
 
 export interface ConsultDeps {
@@ -141,6 +142,8 @@ interface Logged {
   worth?: boolean;
   /** A second record for the same event (a re-anchor beside the call itself). */
   suffix?: string;
+  /** Said as a suggestion, by a kind that isn't proven: not scored, unless you review it. */
+  suggested?: boolean;
 }
 
 function log(d: ConsultDeps, event: AgentEvent, arm: "on" | "off", o: Logged): V3Record {
@@ -151,7 +154,7 @@ function log(d: ConsultDeps, event: AgentEvent, arm: "on" | "off", o: Logged): V
     sessionId: event.sessionId,
     ts: event.timestamp,
     context: o.context,
-    features: o.pred ? { level: o.pred.prior.level, n: Math.round(o.pred.prior.n * 10) / 10, kind_n: o.pred.prior.kindN } : {},
+    features: { ...(o.pred ? { level: o.pred.prior.level, n: Math.round(o.pred.prior.n * 10) / 10, kind_n: o.pred.prior.kindN } : {}), ...(o.suggested ? { suggested: 1 } : {}) },
     options: ["proceed", "check"],
     source: "live",
     weight: SOURCE_WEIGHT.live,
@@ -201,6 +204,10 @@ export function steerText(d: ConsultDeps, p: Prediction, repo: string | undefine
   const first = `Personify (${Math.round(p.confidence * 100)}% sure, from ${plural(pastCalls(p), "past call")}): ${name(d)} usually ${HABIT[p.kind]}. Do that unless the task says otherwise.`;
   return rule ? `${first}\nTheir rule: "${redactSummary(rule.text, 120)}".` : first;
 }
+
+/** May it say something to the agent for this kind: proven and on, or suggesting only. */
+const maySay = (store: Store, kind: DecisionKind, repo?: string): "on" | "suggests" | undefined =>
+  earned(store, kind, repo) ? "on" : suggestsKind(store, kind, kindAsType(kind), repo) ? "suggests" : undefined;
 
 /** What a stopped call was about to do, as it is named to the agent. */
 const stopped = (context: string): string => `"${redactSummary(context.replace(/^ran: /, ""), 90)}"`;
@@ -300,6 +307,7 @@ export async function consult(d: ConsultDeps, i: ConsultInput): Promise<HookActi
       if (res.allow && existing.action === "deny") out = { action: "allow" };
       if (res.extra.length) out = merge(out, res.extra);
       if (res.override) out = combine(out, res.override);
+      if (res.inform && out.action === "allow") out = { action: "inform", message: res.inform };
       out = speak(event, out);
     } else {
       // Off arm: everything above was computed and logged; nothing is sent except red-line holds.
@@ -321,6 +329,8 @@ interface Result {
   redLine?: boolean;
   /** The user said to do this anyway. */
   allow?: boolean;
+  /** For the user's eyes only (a suggestion at a stop). */
+  inform?: string;
   usedModel: boolean;
 }
 
@@ -382,7 +392,7 @@ async function onEvent(d: ConsultDeps, i: ConsultInput, st: SessionState, model:
         ctx = pf.context;
         if (pf.questions.length) {
           // Only for kinds that earned it; everything else is recorded and not sent.
-          const sendIt = pf.questions.filter((q) => earned(d.store, q.kind, event.repo));
+          const sendIt = pf.questions.filter((q) => maySay(d.store, q.kind, event.repo));
           reason = `up-front questions: ${pf.questions.map((q) => q.kind).join(", ")}${sendIt.length ? "" : " (shadow)"}`;
           outcome = "ask";
           if (sendIt.length) {
@@ -503,18 +513,20 @@ async function onEvent(d: ConsultDeps, i: ConsultInput, st: SessionState, model:
       const evidence = pred.prior.kindCheck >= 2;
       if (pred.pick === "check" && !pred.abstain && evidence) {
         const record = `pushed back on ${evidenceCount(pred)} ${KIND_LABEL[a.kind]} choices (${pred.prior.level} match)`;
-        // The same gate as asking and sending work back: until then it only watches.
-        if (!earned(d.store, a.kind, event.repo)) {
+        // Until it is proven or suggesting, it only watches.
+        const may = maySay(d.store, a.kind, event.repo);
+        if (!may) {
           log(d, event, arm, { outcome: "steer", reason: `would have steered: ${record} (this kind hasn't earned steering, so it only watched)`, kind: a.kind, context: a.context, pred, path, shadow: true, ms: done(), worth: true });
           return res;
         }
-        const text = steerText(d, pred, event.repo);
+        // A suggestion is one line.
+        const text = may === "on" ? steerText(d, pred, event.repo) : steerText(d, pred, event.repo).split("\n")[0]!;
         const key = steerKey(d, a.kind, event.repo);
         if (mayPlainSteer(st, key, pred.confidence, false)) {
           noteSteer(st, key);
           if (event.agent === "cursor") st.queued.push(text);
           else res.extra.push(text);
-          log(d, event, arm, { outcome: "steer", reason: record, kind: a.kind, context: a.context, pred, path, ms: done(), worth: true });
+          log(d, event, arm, { outcome: "steer", reason: record, kind: a.kind, context: a.context, pred, path, ms: done(), worth: true, suggested: may === "suggests" });
           return res;
         }
         log(d, event, arm, { outcome: "proceed", reason: "would steer; held back by noise control", kind: a.kind, context: a.context, pred, path, ms: done(), worth: true });
@@ -548,6 +560,7 @@ async function onEvent(d: ConsultDeps, i: ConsultInput, st: SessionState, model:
       }
       const r = await preReview(d, i, st, send, arm);
       if (r.block && send) res.override = { action: "deny", reason: r.block, allowLoop: true, v3: true };
+      if (r.note && send) res.inform = r.note;
       return res;
     }
 

@@ -398,7 +398,7 @@ export class Dogfood {
    * which case the prompt is shown as usual. Never throws. Opens the pending itself: don't also
    * call `observe` for this event.
    */
-  async answerPermission(event: AgentEvent, payload: unknown, timeoutMs = LIVE_TIMEOUT_MS): Promise<boolean> {
+  async answerPermission(event: AgentEvent, payload: unknown, timeoutMs = LIVE_TIMEOUT_MS, allow?: (p: number) => boolean): Promise<boolean> {
     try {
       if (event.agent !== this.agentName || !event.tool || event.kind !== "permission_request") return false;
       if (event.tool.name === "AskUserQuestion") return false;
@@ -408,7 +408,10 @@ export class Dogfood {
       const pend = this.open(s, "permission", f, { tool: event.tool.name, type: permissionType(event), mode: modeOf(rec(payload).permission_mode), what: whatOf(event), ...repoOf(event) }, { timeoutMs });
       if (!pend) return false;
       const r = await pend.resp;
-      const act = !!r && r.action === "act" && r.shadow === false;
+      let act = !!r && r.action === "act" && r.shadow === false;
+      // "Very sure only": a score your past answers don't back up is shown to you, and counts as watched.
+      const p = (r?.answers?.approve as { value?: unknown } | undefined)?.value;
+      if (act && allow && !(typeof p === "number" && allow(p))) [act, pend.live] = [false, false];
       pend.auto = act;
       return act;
     } catch {

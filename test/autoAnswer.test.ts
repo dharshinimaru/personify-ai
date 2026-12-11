@@ -1,3 +1,4 @@
+import { setAutoOn } from "../src/v3/autonomy.js";
 import { appendFileSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -313,6 +314,7 @@ describe("daemon: auto path", () => {
     const store = openStore(":memory:");
     const notes: string[] = [];
     const notifier: Notifier = { desktop: async (_t, m) => (notes.push(m), { ok: true } as never), slack: async () => ({ ok: true }) as never };
+    setAutoOn(store, false); // a ready type waits for you
     setMode(store, "ask_or_proceed", "auto");
     onPermissionRecord(rec({ live: true, auto: true, outcome: "undone" }), d, store, notifier);
     expect(modeOf(store, "ask_or_proceed")).toBe("shadow");

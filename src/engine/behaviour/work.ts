@@ -166,6 +166,14 @@ const asPermission = (r: WorkRecord): PermissionRecord => ({
   ...(r.mode ? { mode: r.mode } : {}),
 });
 
+/** Misses among the newest `n` watched turns it would have sent back. */
+export const recentWorkMisses = (store: Pick<Store, "listWork">, n: number): number =>
+  store
+    .listWork()
+    .filter((r) => r.label && !r.live && !r.held && r.p !== undefined && r.p >= (r.threshold ?? 0.9))
+    .slice(-n)
+    .filter((r) => !sentBack(r)).length;
+
 /** The same gates as every other behaviour, including calibration error under the limit. */
 export function workStatus(store: Store, repo?: string): WorkStatus {
   const level = trustLevel(store, "scope", repo);

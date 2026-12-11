@@ -7,12 +7,12 @@ import { existsSync } from "node:fs";
 import { autoCommand } from "../cli/auto.js";
 import type { CliEnv } from "../cli/env.js";
 import { openStore } from "../daemon/store.js";
-import { parseBehaviourKey } from "../engine/behaviour/keys.js";
 import { WORK_KEY } from "../engine/behaviour/work.js";
-import { kindOf } from "../v3/taxonomy.js";
+import { setSuggest, setUserOff } from "../v3/autonomy.js";
 import { kindRows, type Row } from "./kinds.js";
+import { uiOfMode } from "./autoOn.js";
 import { clearPaused } from "./paused.js";
-import { parseUiKind, UI, UI_KINDS, uiOfCategory, uiOfKind, type UiKind } from "./words.js";
+import { parseUiKind, UI, UI_KINDS, type UiKind } from "./words.js";
 
 type Out = { lines: string[]; code: number };
 
@@ -40,20 +40,11 @@ function turnedOn(r: Row): string[] {
   ];
 }
 
-/** The old name's kind, for the message. */
-function oldName(name: string): UiKind | undefined {
-  if (name === WORK_KEY) return "scope";
-  const behaviour = parseBehaviourKey(name);
-  if (behaviour) return behaviour.behaviour === "done" ? "done" : uiOfCategory(behaviour.category);
-  if (["ask_or_proceed", "file_placement", "library_choice", "scope", "done_prompts", "destructive"].includes(name)) return "prompts";
-  const kind = kindOf(name.replace(/^kind:/, ""));
-  return kind ? uiOfKind(kind) : undefined;
-}
-
 /** `auto on|off <old name> [--repo r] [--agent a]`, said in plain words. */
 function older(env: CliEnv, sub: "on" | "off", args: string[], name: string): Out {
   const r = autoCommand([sub, ...args], env);
-  const ui = oldName(name);
+  // The old permission names (`auto on scope`) are about permission prompts.
+  const ui = ["ask_or_proceed", "file_placement", "library_choice", "scope", "done_prompts", "destructive"].includes(name) ? "prompts" : uiOfMode(name);
   if (!ui) return unknown(name);
   const label = UI[ui].label;
   const flag = (f: string): string | undefined => (args.includes(f) ? args[args.indexOf(f) + 1] : undefined);
@@ -64,6 +55,8 @@ function older(env: CliEnv, sub: "on" | "off", args: string[], name: string): Ou
     const store = openStore(env.dbPath);
     try {
       clearPaused(store, ui);
+      // Your `off` is remembered, so it isn't turned back on by itself.
+      setUserOff(store, ui, sub === "off");
     } finally {
       store.close();
     }
@@ -96,20 +89,27 @@ export function switchCommand(sub: "on" | "off", args: string[], env: CliEnv, vi
       const was = rows.filter((r) => r.state === "On" || r.state === "Paused");
       // Switch off whatever is switched, proven or not.
       for (const r of rows) {
-        for (const p of r.parts) p.set("shadow");
+        for (const p of r.parts) {
+          p.set("shadow");
+          setSuggest(store, p.key, false);
+        }
         clearPaused(store, r.ui);
+        setUserOff(store, r.ui, true);
       }
       return { lines: [was.length ? `Off: ${was.map((r) => r.label).join(", ")}. It's back to asking you.` : all ? "Nothing was on." : `${rows[0]!.label} wasn't on.`], code: 0 };
     }
     const lines: string[] = [];
     let changed = 0;
     for (const r of rows) {
+      // With `all`, only what is actually ready counts as asking for it.
+      if (!all || r.parts.some((p) => p.ready)) setUserOff(store, r.ui, false);
       const ready = r.parts.filter((p) => p.ready && !p.on);
       if (ready.length) {
         for (const p of ready) p.set("auto");
         clearPaused(store, r.ui);
         changed++;
       } else if (!all) {
+        if (r.suggests) return { lines: [`${r.label} is on (suggests only). It turns fully on once it's proven.`], code: 0 };
         if (r.state === "On") return { lines: [`${r.label} is already on.`], code: 0 };
         return { lines: [notReady(r)], code: 1 };
       }
@@ -118,7 +118,7 @@ export function switchCommand(sub: "on" | "off", args: string[], env: CliEnv, vi
     const now = kindRows(store, env.personifyDir);
     for (const r of rows) {
       const after = now.find((x) => x.ui === r.ui)!;
-      if (after.state === "On" && r.state !== "On") lines.push(...turnedOn(after));
+      if (after.state === "On" && !after.suggests && (r.state !== "On" || r.suggests)) lines.push(...turnedOn(after));
     }
     return { lines, code: 0 };
   } finally {

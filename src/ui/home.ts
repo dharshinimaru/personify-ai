@@ -13,10 +13,12 @@ import { probeLocalLlm, type LocalStatus } from "../engine/localLlm.js";
 import { DECISION_TYPES } from "../cli/init.js";
 import type { AgentName } from "../shared/schema.js";
 import { experimentResult, headline, NEEDED } from "../v3/experiment.js";
+import { autoOnEnabled, DAY3, initAt, isCapped } from "../v3/autonomy.js";
+import { excluded, recentNews, stuckLine } from "./autoOn.js";
 import { actOf, agreed, callsSince, redLineOf, startOfDay, toCheck, type Act } from "./actions.js";
-import { byProgress, kindRows, type Row } from "./kinds.js";
+import { byProgress, kindRows, stateWords, type Row } from "./kinds.js";
 import { pausedNote } from "./paused.js";
-import { clip, PLAIN, WIDTH, type Style } from "./style.js";
+import { clip, PLAIN, WIDTH, wrapText, type Style } from "./style.js";
 import { LEARNING_LINE, plural, UI } from "./words.js";
 
 export interface HomeDeps {
@@ -62,7 +64,7 @@ async function warningFor(env: CliEnv, store: Store, rows: Row[], agents: AgentN
   // A permission kind that is on but whose sureness no longer holds.
   const records = readRecords(env.personifyDir);
   for (const type of DECISION_TYPES) {
-    if (NEVER_AUTO.has(type) || modeOf(store, type) !== "auto") continue;
+    if (NEVER_AUTO.has(type) || modeOf(store, type) !== "auto" || isCapped(store, "claude_code", type)) continue;
     const st = promotionStatus(records, type);
     if (st.ece !== null && st.labelled >= PROMOTION.minLabelled && st.ece >= MAX_ECE) return { text: "Permission prompts: it has been less right than it sounds", fix: "personify off prompts" };
   }
@@ -144,7 +146,7 @@ const shortName = (ui: Row["ui"]): string => [...UI[ui].names].sort((a, b) => a.
 export function kindLines(rows: Row[], s: Style): string[] {
   return rows.flatMap((r) => {
     const base = `  ${r.label.padEnd(18)}  ${bar(r.progress)}  `;
-    const said = r.detail === "always your call" ? "Always your call" : `${r.state}: ${r.detail}`;
+    const said = r.detail === "always your call" ? "Always your call" : `${stateWords(r)}: ${r.detail}`;
     const hint = r.state === "Ready" ? `turn on: personify on ${r.ui === "dependencies" ? "deps" : UI[r.ui].names[0]}` : "";
     const paint = r.state === "Ready" || r.state === "On" ? s.green : r.state === "Paused" ? s.yellow : (x: string) => x;
     const line = `${base}${paint(said)}`;
@@ -172,6 +174,16 @@ function testLines(store: Store): string[] {
   return [`Test running: with Personify vs without, ${k} of ${NEEDED.sessions} sessions each.`];
 }
 
+const MAX_STUCK = 2;
+
+/** From day 3: why a kind with enough examples still isn't helping. */
+function stuckLines(store: Store, rows: Row[], now: Date): string[] {
+  const t0 = initAt(store);
+  if (!autoOnEnabled(store) || t0 === undefined || now.getTime() - t0 < DAY3.startMs) return [];
+  const all = rows.filter((r) => !excluded(store, r.ui)).flatMap((r) => stuckLine(r) ?? []);
+  return [...all.slice(0, MAX_STUCK).map((l) => `  ${clip(l, WIDTH - 2)}`), ...(all.length > MAX_STUCK ? [`  … and ${all.length - MAX_STUCK} more like that`] : [])];
+}
+
 export async function homeLines(env: CliEnv, deps: HomeDeps = {}): Promise<string[]> {
   const s = deps.style ?? PLAIN;
   const now = deps.now?.() ?? new Date();
@@ -182,16 +194,19 @@ export async function homeLines(env: CliEnv, deps: HomeDeps = {}): Promise<strin
   const store = openSnapshotStore(env.dbPath);
   try {
     const rows = kindRows(store, env.personifyDir);
-    const on = rows.filter((r) => r.state === "On").length;
-    const title = on ? `Personify · Acting for you on ${plural(on, "kind")}` : "Personify · Learning your judgment";
+    const on = rows.filter((r) => r.state === "On" && !r.suggests).length;
+    const suggesting = rows.filter((r) => r.suggests).length;
+    const title = on ? `Personify · Acting for you on ${plural(on, "kind")}` : suggesting ? `Personify · Suggesting on ${plural(suggesting, "kind")}` : "Personify · Learning your judgment";
     const lines = [header(title, connectedWords(agents), s)];
     const warning = await warningFor(env, store, rows, agents, deps);
     if (warning) lines.push(...warningLines(warning, s));
+    for (const n of recentNews(store, now).slice(0, 3)) lines.push(...wrapText(`New: ${n}`, "").map((l) => s.green(l)));
     lines.push("", ...todayLines(store, now), "");
-    lines.push("How far along it is (it only acts once it's proven, one kind at a time)");
+    lines.push(autoOnEnabled(store) ? "How far along it is (each kind turns on by itself once it's proven)" : "How far along it is (it only acts once it's proven, one kind at a time)");
     const sorted = byProgress(rows);
     lines.push(...kindLines(deps.all ? sorted : sorted.slice(0, TOP), s));
     if (!deps.all) lines.push("  … `personify status` shows all of them");
+    lines.push(...stuckLines(store, rows, now));
     if (rows.some((r) => r.state === "Learning")) lines.push(...LEARNING_LINE.split(/(?<=\.) /).map((x, i) => s.dim(`  ${i ? "          " : "Learning: "}${x}`)));
     const week = weekLine(store, now);
     const test = testLines(store);

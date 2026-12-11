@@ -5,6 +5,8 @@
 import type { Notifier } from "../daemon/escalate.js";
 import type { Store } from "../daemon/store.js";
 import { agreed, callsSince, startOfDay, toCheck } from "./actions.js";
+import { autoOnEnabled } from "../v3/autonomy.js";
+import { autoTurnOn, excluded } from "./autoOn.js";
 import { kindRows } from "./kinds.js";
 import { pausedNote } from "./paused.js";
 import { plural, UI } from "./words.js";
@@ -39,10 +41,15 @@ export function dailyDigest(store: Store, notifier: Notifier, now: Date = new Da
   }
 }
 
-/** Says once that a kind became ready, or that one paused. */
-export function announceKinds(store: Store, dir: string, notifier: Notifier): void {
+/**
+ * Switches on what has earned it and says so; says once that a kind paused, or (when it waits for you)
+ * became ready.
+ */
+export function announceKinds(store: Store, dir: string, notifier: Notifier, now: Date = new Date()): void {
   try {
+    const news = autoTurnOn(store, dir, now);
     if (!desktopOn(store)) return;
+    for (const n of news) send(notifier, n.text);
     for (const row of kindRows(store, dir)) {
       const pausedKey = `ui:paused-told:${row.ui}`;
       if (row.state === "Paused") {
@@ -57,6 +64,8 @@ export function announceKinds(store: Store, dir: string, notifier: Notifier): vo
       if (store.getKv(pausedKey)) store.setKv(pausedKey, "");
       const readyKey = `ui:ready-told:${row.ui}`;
       if (row.state !== "Ready" || store.getKv(readyKey)) continue;
+      // It switches itself on, unless it is one of those that wait for you.
+      if (autoOnEnabled(store) && !excluded(store, row.ui)) continue;
       store.setKv(readyKey, "1");
       send(notifier, `${row.label} is ready: ${row.detail}. Turn on: personify on ${UI[row.ui].names[0]}`);
     }

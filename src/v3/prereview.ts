@@ -29,6 +29,7 @@ import { pathOf, relPath, type Episode, type SessionHistory } from "../ingest/ep
 import { SOURCE_WEIGHT, type V3Record } from "./record.js";
 import { kindOfAction } from "./taxonomy.js";
 import { earned } from "./trust.js";
+import { suggestsKind } from "./autonomy.js";
 
 export const MAX_LOOPS = 2;
 
@@ -358,6 +359,8 @@ export function knownFolders(store: Store, repo: string | undefined): Set<string
 export interface PreReviewResult {
   /** The message that sends the agent back, when it may. */
   block?: string;
+  /** Suggests-only: one line for the user. Nothing is sent back. */
+  note?: string;
   pPush?: number;
   reasons: Reason[];
 }
@@ -391,15 +394,19 @@ export async function preReview(d: Deps, i: Input, st: SessionLike, send: boolea
   // What they asked for in so many words is never held against the work.
   const why = reasons(m, raw).filter((x) => !st.allowed?.includes(x.feature));
   const threshold = preThreshold(d.store);
-  const mayBlock = send && p >= threshold && why.length > 0 && st.loops < MAX_LOOPS && earned(d.store, "done", event.repo);
+  const would = send && p >= threshold && why.length > 0 && st.loops < MAX_LOOPS;
+  const mayBlock = would && earned(d.store, "done", event.repo);
+  // Said to you, and only where it can be seen (Claude Code and Codex show it).
+  const note = would && !mayBlock && event.agent !== "cursor" && suggestsKind(d.store, "done", "done_ness", event.repo) ? `Personify (suggestion): you may send this back: ${why[0]!.fix}` : undefined;
   const id = `pre:${event.id}`;
   const rec: V3Record = {
     ...toRecord({ id: event.id, ts: event.timestamp, ...(event.repo ? { repo: event.repo } : {}), sessionId: event.sessionId, raw, y: 0, w: SOURCE_WEIGHT.live }, "live"),
     id,
+    ...(note ? { features: { ...toRecord({ id: event.id, ts: event.timestamp, raw, y: 0, w: SOURCE_WEIGHT.live }, "live").features, suggested: 1 } } : {}),
     event: "stop",
     agent: event.agent,
     arm,
-    outcome: "pre_review",
+    outcome: note ? "ask" : "pre_review",
     pCheck: Math.round(p * 1000) / 1000,
     confidence: Math.round(Math.max(p, 1 - p) * 1000) / 1000,
     unsure: p > 0.3 && p < 0.7,
@@ -407,11 +414,11 @@ export async function preReview(d: Deps, i: Input, st: SessionLike, send: boolea
     reason: mayBlock
       ? `sent back, you'd likely reject this: ${why.map((x) => x.feature).join(", ")}`
       : `${p >= 0.5 ? "handed off, you may send this back" : "handed off, you'll likely accept"} (${Math.round(p * 100)}% sent back)${why.length ? `; concerns: ${why.map((x) => x.feature).join(", ")}` : ""}`,
-    ...(mayBlock ? {} : { shadow: true }),
+    ...(mayBlock || note ? {} : { shadow: true }),
   };
   delete (rec as Partial<V3Record>).choice; // labelled by the user's next message
   d.store.upsertV3(rec);
-  if (!mayBlock) return { pPush: p, reasons: why };
+  if (!mayBlock) return { pPush: p, reasons: why, ...(note ? { note } : {}) };
   st.loops++;
   const lines = [`Personify: ${d.name ?? "the user"} would likely send this back (${Math.round(p * 100)}%). Fix before handing off:`, ...why.map((x, k) => `${k + 1}. ${x.fix}`), "Then finish. This check runs at most twice."];
   return { block: lines.join("\n"), pPush: p, reasons: why };

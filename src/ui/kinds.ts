@@ -11,15 +11,27 @@ import { AGENT_NAMES, AGENTS, permissionModeKey } from "../daemon/agents.js";
 import { modeOf, NEVER_AUTO, promotionStatus, PROMOTION, readRecords, type Gates, type TypeStatus } from "../daemon/autoAnswer.js";
 import type { Store } from "../daemon/store.js";
 import { gatesFor, trustLevel } from "../daemon/trust.js";
+import { DAY3, isCapped, setCapped, suggests, VERY_SURE } from "../v3/autonomy.js";
 import { BEHAVIOUR_KEYS, parseBehaviourKey } from "../engine/behaviour/keys.js";
-import { behaviourMode, behaviourStatus } from "../engine/behaviour/ledger.js";
-import { WORK_KEY, workStatus } from "../engine/behaviour/work.js";
+import { behaviourMode, behaviourStatus, recentMisses } from "../engine/behaviour/ledger.js";
+import { recentWorkMisses, WORK_KEY, workStatus } from "../engine/behaviour/work.js";
 import type { AgentName, DecisionType } from "../shared/schema.js";
-import { kindAsType, kindStatus, modeKey, READY, v3Mode } from "../v3/trust.js";
+import { kindAsType, kindStatus, modeKey, READY, scoredCalls, v3Mode } from "../v3/trust.js";
 import { pausedNote } from "./paused.js";
 import { pct, UI, UI_KINDS, uiOfCategory, type UiKind } from "./words.js";
 
 export type State = "Learning" | "Ready" | "On" | "Paused";
+
+/** What suggests-only mode is judged on. */
+export interface Checked {
+  /** Examples with both a guess and what you did. */
+  checked: number;
+  /** Of those, the ones it would have acted on. */
+  acted: number;
+  right: number;
+  /** Misses among the newest `DAY3.cleanTail` of them. */
+  misses: number;
+}
 
 /** One thing underneath a kind that can earn trust and be switched. */
 export interface Part {
@@ -39,12 +51,21 @@ export interface Part {
   right: number;
   acted: number;
   needPrecision: number;
+  /** The mode it is stored under. */
+  key: string;
+  /** Present where it can suggest without being proven: never on permission prompts or answering as you. */
+  suggest?: Checked;
+  suggesting?: boolean;
+  /** Permission prompts that fail only the calibration check can be answered when very sure. */
+  verySure?: { ready: boolean; on: boolean; set(): void; limit(on: boolean): void };
 }
 
 export interface Row {
   ui: UiKind;
   label: string;
   state: State;
+  /** On, but only to correct or ask: nothing is answered, approved or sent back. */
+  suggests: boolean;
   /** 0 to 1, for the bar and for sorting. */
   progress: number;
   /** "9 of 30", "right 58 of 58", ... */
@@ -86,9 +107,25 @@ function permissionParts(store: Store, dir: string): Part[] {
       if (!mine.length && !everywhere && !repos.length && !(agent === "claude_code" && type === "ask_or_proceed")) continue;
       const gates = gatesFor(level);
       const s = promotionStatus(records, type, gates);
+      const on = everywhere || repos.length > 0;
+      const capped = isCapped(store, agent, type);
+      const nearly =
+        level !== "always_me" && s.labelled >= VERY_SURE.minChecked && (s.precision ?? 0) >= VERY_SURE.minPrecision && s.recentMisses === 0 && s.missing.length === 1 && s.missing[0]!.startsWith("calibration error");
       out.push({
         ui: "prompts",
-        on: everywhere || repos.length > 0,
+        key,
+        on,
+        verySure: {
+          ready: nearly,
+          on: on && capped,
+          limit: (v) => setCapped(store, agent, type, v),
+          set() {
+            if (agent === "claude_code") {
+              const prev = store.listAutonomy().find((a) => a.decisionType === type);
+              store.upsertAutonomy({ ...(prev ?? { decisionType: type, sampleSize: s.labelled }), decisionType: type, mode: "auto" });
+            } else store.setBehaviourMode(key, "", "auto");
+          },
+        },
         ready: s.ready && level !== "always_me",
         ...(level === "always_me" ? { locked: true } : {}),
         ...(agent === "claude_code" ? (everywhere || !repos.length ? {} : { where: repos.join(", ") }) : { where: AGENT_NAMES[agent] }),
@@ -117,9 +154,13 @@ function behaviourParts(store: Store): Part[] {
     if (!records.length && !modes.length) return [];
     const level = trustLevel(store, category);
     const s = behaviourStatus(store, name);
+    // Answering a question as you is never done unproven.
+    const suggest = behaviour === "question" || level === "always_me" ? undefined : { checked: s.labelled, acted: s.wouldAct, right: s.rightWhenActing, misses: recentMisses(store, name, DAY3.cleanTail) };
     return [
       {
         ui: behaviour === "done" ? "done" : uiOfCategory(category),
+        key: name,
+        ...(suggest ? { suggest, suggesting: suggests(store, name) } : {}),
         on: modes.some((m) => behaviourMode(store, name, m.repo || undefined) === "auto"),
         ready: s.ready,
         ...(level === "always_me" ? { locked: true } : {}),
@@ -142,6 +183,10 @@ function workParts(store: Store): Part[] {
   return [
     {
       ui: "scope",
+      key: WORK_KEY,
+      ...(trustLevel(store, "scope") === "always_me"
+        ? {}
+        : { suggest: { checked: s.labelled, acted: s.wouldAct, right: s.rightWhenActing, misses: recentWorkMisses(store, DAY3.cleanTail) }, suggesting: suggests(store, WORK_KEY) }),
       on: modes.length > 0,
       ready: s.ready,
       ...fromStatus(s as TypeStatus, g),
@@ -167,15 +212,22 @@ function kindParts(store: Store): KindPart[] {
     const autoRepos = modes.filter((m) => m.name === modeKey(kind) && m.mode === "auto").map((m) => m.repo);
     const switched = v3Mode(store, kind) === "auto" || autoRepos.length > 0;
     const b = s.labelled < READY.minLabelled ? { have: s.labelled, need: READY.minLabelled } : binding([[s.labelled, READY.minLabelled], [s.confident, READY.minConfident]]);
+    const right = s.precision === null ? 0 : Math.round(s.precision * s.confident);
+    const confident = scoredCalls(store.listV3({ kind }), kind).filter((r) => !r.unsure);
+    const misses = confident.slice(-DAY3.cleanTail).filter((r) => (r.pCheck! >= 0.5) !== (r.choice === "check")).length;
+    // Permission prompts either get answered or asked, and risk is always yours: neither suggests.
+    const may = ui !== "prompts" && ui !== "risk" && !locked;
     return {
       ui,
+      key: modeKey(kind),
+      ...(may ? { suggest: { checked: s.labelled, acted: s.confident, right, misses }, suggesting: suggests(store, modeKey(kind)) } : {}),
       on: switched && s.ready && !locked,
       drifted: switched && !s.ready && !locked,
       ready: s.ready && !locked,
       ...(locked ? { locked: true } : {}),
       ...(autoRepos.length && !autoRepos.includes("") ? { where: autoRepos.join(", ") } : {}),
       ...b,
-      right: s.precision === null ? 0 : Math.round(s.precision * s.confident),
+      right,
       acted: s.confident,
       needPrecision: READY.minPrecision,
       set(mode) {
@@ -215,14 +267,17 @@ export function kindRows(store: Store, dir: string): Row[] {
     const drifted = kinds.some((k) => k.ui === ui && k.drifted);
     const locked = parts.every((p) => p.locked);
     const ready = parts.some((p) => p.ready && !p.on);
-    const state: State = on.length ? "On" : ready ? "Ready" : drifted || pausedNote(store, ui) ? "Paused" : "Learning";
-    const shown = state === "On" ? [...on].sort((a, b) => b.acted - a.acted)[0]! : best;
+    const suggesting = on.length ? [] : parts.filter((p) => p.suggesting);
+    const state: State = on.length || suggesting.length ? "On" : ready ? "Ready" : drifted || pausedNote(store, ui) ? "Paused" : "Learning";
+    const shown = state === "On" ? [...(on.length ? on : suggesting)].sort((a, b) => b.acted - a.acted)[0]! : best;
+    const verySure = on.length > 0 && on.every((p) => p.verySure?.on);
     return {
       ui,
       label: UI[ui].label,
       state,
+      suggests: suggesting.length > 0,
       progress: state === "On" || state === "Ready" ? 1 : locked ? 0 : ratio(best.have, best.need) >= 1 ? 0.9 : ratio(best.have, best.need),
-      detail: detailOf(state, shown),
+      detail: suggesting.length ? `right ${shown.suggest!.right} of ${shown.suggest!.acted}` : verySure ? `${detailOf(state, shown)}, very sure only` : detailOf(state, shown),
       locked,
       parts,
     };
@@ -234,6 +289,9 @@ export function byProgress(rows: Row[]): Row[] {
   const rank: Record<State, number> = { Ready: 0, On: 1, Paused: 2, Learning: 3 };
   return [...rows].sort((a, b) => rank[a.state] - rank[b.state] || Number(a.locked) - Number(b.locked) || b.progress - a.progress);
 }
+
+/** "On (suggests only)", "Learning", ... */
+export const stateWords = (r: Pick<Row, "state" | "suggests">): string => (r.suggests ? "On (suggests only)" : r.state);
 
 /** "right 41 of 43 lately, needs 30 and 85%+" */
 export function longDetail(r: Row): string {

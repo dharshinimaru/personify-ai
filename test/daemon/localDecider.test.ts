@@ -1,3 +1,4 @@
+import { setAutoOn } from "../../src/v3/autonomy.js";
 import { createServer, type Server } from "node:http";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -178,6 +179,7 @@ describe("the daemon with local decisions", () => {
 
   it("whole loop: shadow records -> READY -> auto on -> a live permission is allowed", async () => {
     const t = setup();
+    setAutoOn(t.store, false); // switched on by hand here
     await t.shadowRound(60);
     expect(readRecords(t.dir)).toHaveLength(60);
     expect(promotionStatus(readRecords(t.dir), "ask_or_proceed").ready).toBe(true);

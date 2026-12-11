@@ -4,7 +4,9 @@ import { openSnapshotStore, openStore } from "../daemon/store.js";
 import { experimentLines, experimentResult, startExperiment, stopExperiment } from "../v3/experiment.js";
 import { percentile } from "../v3/latency.js";
 import { lastSession, logLines } from "../v3/log.js";
-import { reviewSession } from "../ui/review.js";
+import { reviewSession, teachSession } from "../ui/review.js";
+import { autoTurnOn } from "../ui/autoOn.js";
+import { parseUiKind } from "../ui/words.js";
 import { callsSince } from "../ui/actions.js";
 import { findNumbered, listLines, whyLines } from "../ui/log.js";
 import type { CliEnv } from "./env.js";
@@ -58,10 +60,11 @@ export function whyCommand(args: string[], env: CliEnv, now: Date = new Date()):
 }
 
 export async function reviewCommand(args: string[], env: CliEnv, io: Prompter): Promise<number> {
+  if (args[0] === "--teach") return teachCommand(args.slice(1), env, io);
   const only = args.length === 1 && /^#?\d+$/.test(args[0]!) ? Number(args[0]!.replace("#", "")) : undefined;
   const want = only !== undefined ? undefined : sessionArg(args);
   if (want === null) {
-    io.print("usage: personify review [<number>] [--session last|<id>]");
+    io.print("usage: personify review [<number>] [--session last|<id>] | review --teach <kind>");
     return 1;
   }
   if (!existsSync(env.dbPath)) {
@@ -70,7 +73,28 @@ export async function reviewCommand(args: string[], env: CliEnv, io: Prompter): 
   }
   const store = openStore(env.dbPath);
   try {
-    await reviewSession(store, io, { ...(want ? { sessionId: want } : {}), ...(only !== undefined ? { only } : {}), dir: env.personifyDir });
+    const done = await reviewSession(store, io, { ...(want ? { sessionId: want } : {}), ...(only !== undefined ? { only } : {}), dir: env.personifyDir });
+    // What you just checked may be what a kind was waiting for.
+    if (done) for (const n of autoTurnOn(store, env.personifyDir)) io.print(n.text);
+    return 0;
+  } finally {
+    store.close();
+  }
+}
+
+async function teachCommand(args: string[], env: CliEnv, io: Prompter): Promise<number> {
+  const ui = parseUiKind(args.join(" "));
+  if (!ui) {
+    io.print("Say which kind: personify review --teach <kind>   (the kinds are listed by: personify)");
+    return 1;
+  }
+  if (!existsSync(env.dbPath)) {
+    io.print(NOTHING.lines[0]);
+    return 1;
+  }
+  const store = openStore(env.dbPath);
+  try {
+    await teachSession(store, io, ui, { dir: env.personifyDir });
     return 0;
   } finally {
     store.close();

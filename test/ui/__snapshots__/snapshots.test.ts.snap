@@ -6,10 +6,11 @@ exports[`help > lists the everyday commands 1`] = `
   (nothing)       home: today, and how far along each kind is
   init            set up in 3 steps (--yes takes the recommended choices)
   log             what it did, or would have done, and why
-  review          tell it where it was right or wrong
+  review          tell it where it was right or wrong (\`review --teach <kind>\`: quick examples)
   why             the full reason for one call: why <number>
   on / off        let it act for one kind, or stop: on done · off all
   redlines        what it will never decide for you
+  settings        turning on by itself: settings auto-on on|off
   pause           stay out of one repo: pause --repo <path>
   disconnect      disconnect your agents (keeps what it learned)
 
@@ -21,10 +22,11 @@ usage: personify <command>
   (nothing)       home: today, and how far along each kind is
   init            set up in 3 steps (--yes takes the recommended choices)
   log             what it did, or would have done, and why
-  review          tell it where it was right or wrong
+  review          tell it where it was right or wrong (\`review --teach <kind>\`: quick examples)
   why             the full reason for one call: why <number>
   on / off        let it act for one kind, or stop: on done · off all
   redlines        what it will never decide for you
+  settings        turning on by itself: settings auto-on on|off
   pause           stay out of one repo: pause --repo <path>
   disconnect      disconnect your agents (keeps what it learned)
 
@@ -91,6 +93,7 @@ Step 3 of 3 · Connect your agents
   ✓ Background service running
 
 You're set. For the next few days it only learns: your agents work exactly as before.
+  Each kind turns on by itself once it has proven it matches you. You'll be told.
   Once a day: "Today: 41 calls. It agreed with you 39 times."
   See it any time: personify"
 `;

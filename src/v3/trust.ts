@@ -28,6 +28,8 @@ export function scoredCalls(recs: V3Record[], kind: DecisionKind): V3Record[] {
   const seen = new Set<string>();
   return recs.filter((r) => {
     if (r.kind !== kind || (r.source !== "live" && r.source !== "review") || r.pCheck === undefined || r.choice === undefined) return false;
+    // A correction sent in suggests-only mode shaped what happened next: only your review of it counts.
+    if (r.source === "live" && r.features.suggested) return false;
     const key = r.source === "review" || r.features.turn === undefined ? r.id : `${r.sessionId}:${r.features.turn}`;
     if (seen.has(key)) return false;
     seen.add(key);

@@ -1,6 +1,8 @@
 /**
  * `personify review`: quick cards. y = it was right, n = it was wrong (and what you'd have wanted),
  * s or Enter = skip, q = quit. Each answer is saved at once and says what it changed.
+ *
+ * `personify review --teach <kind>`: the same, over past decisions of one kind that were never checked.
  */
 import type { Prompter } from "../cli/io.js";
 import type { Store } from "../daemon/store.js";
@@ -8,11 +10,14 @@ import { personifyHome } from "../daemon/store.js";
 import { callsOf, lastSession, needsLook, ordered } from "../v3/log.js";
 import type { V3Record } from "../v3/record.js";
 import { applyReview, byTheirRule, candidateRule } from "../v3/review.js";
+import { DAY3, userOff } from "../v3/autonomy.js";
+import { saveTaught, teachCards } from "../v3/teach.js";
+import { autoTurnOn, stuckLine } from "./autoOn.js";
 import { actOf, toCheck } from "./actions.js";
 import { kindRows } from "./kinds.js";
 import { findNumbered, numbered, timeOf, whatOf, whereOf, whyOf } from "./log.js";
 import { wrapText } from "./style.js";
-import { uiOfKind } from "./words.js";
+import { plural, UI, uiOfKind, type UiKind } from "./words.js";
 
 const INDENT = "     ";
 
@@ -118,5 +123,60 @@ export async function reviewSession(store: Store, io: Prompter, session?: string
   }
   io.print("");
   io.print(`Checked ${done}.`);
+  return done;
+}
+
+const TEACH_MAX = 20;
+/** Cards past the number needed, to make up for skips. */
+const TEACH_SPARE = 5;
+
+/** Quick cards for one kind, from the user's own past sessions. Turns the kind on if that was enough. */
+export async function teachSession(store: Store, io: Prompter, ui: UiKind, o: { now?: Date; dir?: string } = {}): Promise<number> {
+  const now = o.now ?? new Date();
+  const dir = o.dir ?? personifyHome();
+  const { label, names, kind } = UI[ui];
+  if (ui === "prompts") {
+    io.print("Permission prompts learn from the prompts you answer. There is nothing extra to label.");
+    return 0;
+  }
+  const row = () => kindRows(store, dir).find((x) => x.ui === ui)!;
+  const checked = (): number => row().parts.find((p) => p.key === `v3:${kind}`)?.suggest?.checked ?? 0;
+  const need = Math.max(0, DAY3.minChecked - checked());
+  const cards = teachCards(store, kind, Math.min(TEACH_MAX, need ? need + TEACH_SPARE : TEACH_MAX / 2));
+  if (!cards.length) {
+    io.print(`No past ${label} decisions of yours to show right now. Use your agent a while, then try: personify review --teach ${names[0]}`);
+    return 0;
+  }
+  io.print(need ? `${label}: ${plural(need, "more example")} needed to start helping.` : `${label}: ${plural(cards.length, "past decision")} to label.`);
+  io.print("From your own sessions. (y = go ahead · n = ask me first · s = skip · q = quit)");
+  let done = 0;
+  for (let i = 0; i < cards.length && !io.eof(); i++) {
+    const r = cards[i]!.record;
+    io.print("");
+    io.print(`${i + 1}/${cards.length}  ${whereOf(r)} · ${timeOf(r.ts, now)}`);
+    for (const l of wrapText(`The agent: ${whatOf(r)}`, INDENT)) io.print(l);
+    let a = "";
+    for (;;) {
+      a = (await io.ask(`${INDENT}Let it go ahead without a word? y/n/s `)).trim().toLowerCase();
+      if (["y", "n", "s", "q", ""].includes(a) || io.eof()) break;
+      io.print(`${INDENT}Type y, n, s or q.`);
+    }
+    if (a === "q") break;
+    if (a !== "y" && a !== "n") continue;
+    saveTaught(store, cards[i]!, a === "y", now);
+    done++;
+    const count = checked();
+    io.print(`${INDENT}Saved. ${label}: ${count}${count < DAY3.minChecked ? ` of ${DAY3.minChecked}` : " checked"}`);
+  }
+  io.print("");
+  io.print(`Checked ${done}.`);
+  if (!done) return 0;
+  const news = autoTurnOn(store, dir, now, { only: ui });
+  for (const n of news) io.print(n.text);
+  if (news.some((n) => n.ui === ui)) return done;
+  const left = DAY3.minChecked - checked();
+  const stuck = userOff(store, ui) ? `${label} stays off because you turned it off: personify on ${names[0]}` : stuckLine(row());
+  if (stuck) io.print(stuck);
+  else if (left > 0) io.print(`${label}: ${plural(left, "more example")} to go. Again: personify review --teach ${names[0]}`);
   return done;
 }

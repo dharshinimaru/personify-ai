@@ -6,6 +6,7 @@ import { handleEvent } from "../../src/daemon/server.js";
 import { openStore, type Store } from "../../src/daemon/store.js";
 import { configureEngine, flushShadow, handle } from "../../src/engine/index.js";
 import { callsOf } from "../../src/v3/log.js";
+import { setSuggest } from "../../src/v3/autonomy.js";
 import { kindStatus, modeKey } from "../../src/v3/trust.js";
 import { earnKind } from "./earn.js";
 
@@ -58,5 +59,25 @@ describe("steers earn trust first", () => {
     expect(await send("PreToolUse", bash("rm -rf src"))).toContain('"ask"');
     await send("UserPromptSubmit", { prompt: "Fix the bug but do not commit anything" }, "s2");
     expect(await send("PreToolUse", bash("git commit -am wip"), "s2")).toContain("said not to commit");
+  });
+});
+
+describe("suggests only", () => {
+  it("steers in one line without having earned it, and doesn't score that call", async () => {
+    setSuggest(store, "v3:naming", true);
+    const said = JSON.parse(await send("PreToolUse", bash("mv src/a.ts src/b.ts"))) as { hookSpecificOutput: { permissionDecision?: string; additionalContext: string } };
+    expect(said.hookSpecificOutput.permissionDecision).toBeUndefined();
+    expect(said.hookSpecificOutput.additionalContext).toContain("Sam usually");
+    expect(said.hookSpecificOutput.additionalContext).not.toContain("\n");
+    const call = callsOf(store, "s1").find((c) => c.kind === "naming")!;
+    expect(call.shadow).toBeUndefined();
+    expect(call.features.suggested).toBe(1);
+  });
+
+  it("never blocks or asks", async () => {
+    setSuggest(store, "v3:naming", true);
+    const said = await send("PreToolUse", bash("mv src/a.ts src/b.ts"));
+    expect(said).not.toContain('"ask"');
+    expect(said).not.toContain('"deny"');
   });
 });

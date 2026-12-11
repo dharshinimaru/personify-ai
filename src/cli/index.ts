@@ -34,6 +34,7 @@ import { styleFor } from "../ui/style.js";
 import { experimentCommand, latencyCommand, logCommand, reviewCommand, whyCommand } from "./v3Cmds.js";
 import { trustCommand } from "./trustCmd.js";
 import { switchCommand } from "../ui/switch.js";
+import { settingsCommand } from "./settingsCmd.js";
 import { hooksInstalled } from "./hooksState.js";
 import { awayCommand, reportCommand } from "./away.js";
 import { clearInbox } from "./inbox.js";
@@ -44,10 +45,11 @@ export const COMMANDS: Record<string, string> = {
   "(nothing)": "home: today, and how far along each kind is",
   init: "set up in 3 steps (--yes takes the recommended choices)",
   log: "what it did, or would have done, and why",
-  review: "tell it where it was right or wrong",
+  review: "tell it where it was right or wrong (`review --teach <kind>`: quick examples)",
   why: "the full reason for one call: why <number>",
   "on / off": "let it act for one kind, or stop: on done · off all",
   redlines: "what it will never decide for you",
+  settings: "turning on by itself: settings auto-on on|off",
   pause: "stay out of one repo: pause --repo <path>",
   disconnect: "disconnect your agents (keeps what it learned)",
 };
@@ -231,6 +233,11 @@ export async function main(argv: string[]): Promise<number> {
     case "on":
     case "off": {
       const r = switchCommand(command, rest, env);
+      print(r.lines);
+      return r.code;
+    }
+    case "settings": {
+      const r = settingsCommand(rest, env);
       print(r.lines);
       return r.code;
     }

@@ -94,6 +94,16 @@ export function behaviourStatus(store: Store, name: string, repo?: string): Beha
   return statusFromRecords(name, records, trustLevel(store, category, repo));
 }
 
+/** Misses among the newest `n` watched guesses it would have acted on. */
+export function recentMisses(store: Store, name: string, n: number): number {
+  const { behaviour, category } = parseBehaviourKey(name)!;
+  return store
+    .listBehaviour({ behaviour, category })
+    .filter((r) => isLabelled(r) && !r.live && r.p !== undefined && r.p >= r.threshold)
+    .slice(-n)
+    .filter((r) => r.outcome !== "accepted").length;
+}
+
 export function behaviourRepos(store: Store, name: string): string[] {
   const { behaviour, category } = parseBehaviourKey(name)!;
   return [...new Set(store.listBehaviour({ behaviour, category }).flatMap((r) => (r.repo ? [r.repo] : [])))].sort();

@@ -13,7 +13,7 @@ exports[`home screen > drift: one warning at the top with the fix 1`] = `
 Today
   Nothing yet today.
 
-How far along it is (it only acts once it's proven, one kind at a time)
+How far along it is (each kind turns on by itself once it's proven)
   Done check          ░░░░░░░░░░  Paused: 0 of 30
   Permission prompts  ░░░░░░░░░░  Learning: 0 of 50
   Scope               ░░░░░░░░░░  Learning: 0 of 30
@@ -31,7 +31,7 @@ exports[`home screen > empty: set up, nothing seen yet 1`] = `
 Today
   Nothing yet today.
 
-How far along it is (it only acts once it's proven, one kind at a time)
+How far along it is (each kind turns on by itself once it's proven)
   Permission prompts  ░░░░░░░░░░  Learning: 0 of 50
   Done check          ░░░░░░░░░░  Learning: 0 of 30
   Scope               ░░░░░░░░░░  Learning: 0 of 30
@@ -51,7 +51,7 @@ Today
   Sent work back 1 time                           personify review  (3 to check)
   Would have steered 2 times; you agreed with 1 of them
 
-How far along it is (it only acts once it's proven, one kind at a time)
+How far along it is (each kind turns on by itself once it's proven)
   Done check          ███░░░░░░░  Learning: 9 of 30
   Naming              █░░░░░░░░░  Learning: 3 of 30
   Scope               ░░░░░░░░░░  Learning: 2 of 30
@@ -69,7 +69,7 @@ exports[`home screen > ready: says what to type 1`] = `
 Today
   Nothing yet today.
 
-How far along it is (it only acts once it's proven, one kind at a time)
+How far along it is (each kind turns on by itself once it's proven)
   Permission prompts  ██████████  Ready: right 60 of 60  → personify on prompts
   Naming              ██████████  Ready: right 38 of 40  → personify on naming
   Done check          ░░░░░░░░░░  Learning: 0 of 30

@@ -21,7 +21,10 @@ import { answerReason } from "../../src/engine/behaviour/question.js";
 import type { LlmClient } from "../../src/engine/llm.js";
 import { buildChecklist } from "../../src/engine/stopCheck.js";
 import { homeLines } from "../../src/ui/home.js";
-import { reviewSession } from "../../src/ui/review.js";
+import { reviewSession, teachSession } from "../../src/ui/review.js";
+import { settingsCommand } from "../../src/cli/settingsCmd.js";
+import { onText, stuckLine, suggestText, teachText, verySureText } from "../../src/ui/autoOn.js";
+import { kindRows } from "../../src/ui/kinds.js";
 import { announceKinds, dailyDigest } from "../../src/ui/notify.js";
 import { markPaused } from "../../src/ui/paused.js";
 import { switchCommand } from "../../src/ui/switch.js";
@@ -133,6 +136,23 @@ describe("no jargon on any default screen", () => {
     const none = scriptedPrompter([]);
     await reviewCommand([], t.env, none);
     clean("review, nothing left", none.out.join("\n"));
+    store.close();
+  });
+
+  it("turning on by itself: notices, settings and teaching", async () => {
+    t = tempHome();
+    const store = setUp(t.env);
+    for (const ui of UI_KINDS) clean(ui, [onText(ui, 31, 33), suggestText(ui, 13, 15), teachText(ui, 9), teachText(ui, 1)].join("\n"));
+    clean("very sure", verySureText(60, 60));
+    for (const args of [[], ["auto-on", "off"], ["auto-on", "on"], ["x"]]) clean("settings", settingsCommand(args, t.env).lines.join("\n"));
+    calls(store, "naming", 20, 11);
+    for (const r of kindRows(store, t.env.personifyDir)) clean("stuck", stuckLine(r) ?? "");
+    for (let i = 0; i < 6; i++) store.upsertV3({ ...call({ id: `h${i}`, context: `ran: npm run s${i}`, kind: "done" }), source: "history", pCheck: undefined });
+    for (const ui of ["prompts", "done", "docs"] as const) {
+      const io = scriptedPrompter(["huh", "y", "n", "s", "q"]);
+      await teachSession(store, io, ui, { now: NOW, dir: t.env.personifyDir });
+      clean(`teach ${ui}`, io.out.join("\n"));
+    }
     store.close();
   });
 
