@@ -13,11 +13,15 @@
  *
  * Fast path: this file only. No LLM, no I/O.
  */
+import { factsOf, type Facts } from "../persona/conditions.js";
+import type { CondFeature } from "../persona/types.js";
 import { DECISION_KINDS, type DecisionKind } from "./taxonomy.js";
 import { isTrainable, OPT_CHECK, type V3Record } from "./record.js";
 
 export const HALF_LIFE_DAYS = 120;
 export const SAME_REPO = 2;
+/** A case from the other side of a condition the user named ("depends on whether tests exist") counts this much. */
+export const OTHER_CONTEXT = 0.1;
 /** Pseudo-cases each level is shrunk toward the level above by. */
 export const SHRINK = { kind: 4, similar: 3, exact: 2 };
 const MS_DAY = 86_400_000;
@@ -53,6 +57,8 @@ interface Item {
   w: number;
   /** A quiz answer: it trains, but is never counted as something they did. */
   quiz: boolean;
+  /** The features of its situation that a condition can name. */
+  facts: Facts;
 }
 
 const toItem = (r: V3Record): Item => ({
@@ -64,7 +70,25 @@ const toItem = (r: V3Record): Item => ({
   y: r.choice === OPT_CHECK ? 1 : 0,
   w: r.weight,
   quiz: r.source === "quiz",
+  facts: factsOf(r.situation),
 });
+
+/** What the user said each kind depends on. */
+export type Conditions = Map<DecisionKind, Set<CondFeature>>;
+
+function addCondition(c: Conditions, r: V3Record): void {
+  if (!r.condition?.features.length) return;
+  const set = c.get(r.kind) ?? new Set<CondFeature>();
+  for (const f of r.condition.features) set.add(f);
+  c.set(r.kind, set);
+}
+
+/** Does this case sit on the other side of something they said it depends on? */
+const otherSide = (conds: Set<CondFeature> | undefined, a: Facts, b: Facts): boolean => {
+  if (!conds) return false;
+  for (const f of conds) if (a[f] !== undefined && b[f] !== undefined && a[f] !== b[f]) return true;
+  return false;
+};
 
 export interface Situation {
   kind: DecisionKind;
@@ -73,6 +97,8 @@ export interface Situation {
   context: string;
   /** For age; default now. */
   ts?: string;
+  /** For the conditions they named. */
+  facts?: Facts;
 }
 
 export type Level = "exact" | "similar" | "kind" | "global" | "none";
@@ -123,10 +149,11 @@ export interface V3Model {
   blend: number;
   /** Trainable records the model has seen. */
   size: number;
+  conditions: Conditions;
 }
 
 /** Chronological; `upto` limits the pool to items strictly before the situation's time (for honest back-tests). */
-export function rawPrior(m: Pick<V3Model, "items" | "byKind">, s: Situation, upto?: number): Prior {
+export function rawPrior(m: Pick<V3Model, "items" | "byKind"> & { conditions?: Conditions }, s: Situation, upto?: number): Prior {
   const now = s.ts ? Date.parse(s.ts) : Date.now();
   const cut = upto ?? Infinity;
   const sig = signature(s.kind, s.context);
@@ -156,10 +183,12 @@ export function rawPrior(m: Pick<V3Model, "items" | "byKind">, s: Situation, upt
   for (const it of kind) {
     const idx = (it as Item & { i?: number }).i ?? 0;
     if (idx >= cut) break;
-    const w = it.w * decay(it.t) * (s.repo && it.repo === s.repo ? SAME_REPO : 1);
+    const apart = s.facts !== undefined && otherSide(m.conditions?.get(s.kind), s.facts, it.facts);
+    const w = it.w * decay(it.t) * (s.repo && it.repo === s.repo ? SAME_REPO : 1) * (apart ? OTHER_CONTEXT : 1);
     kW += w;
     kY += w * it.y;
-    const real = it.quiz ? 0 : 1;
+    // "3 of 4" counts only cases from this side of the condition.
+    const real = it.quiz || apart ? 0 : 1;
     kN += real;
     kC += real * it.y;
     const sim = jaccard(tok, it.tok);
@@ -254,12 +283,14 @@ export function buildModel(records: V3Record[], opts: BuildOptions = {}): V3Mode
   const sorted = records.filter((r) => isTrainable(r) && !r.features.prereview).sort((a, b) => a.ts.localeCompare(b.ts) || a.id.localeCompare(b.id));
   const items = sorted.map(toItem);
   const byKind = index(items);
-  const base = { items, byKind };
+  const conditions: Conditions = new Map();
+  for (const r of records) addCondition(conditions, r);
+  const base = { items, byKind, conditions };
   const start = Math.max(1, items.length - CAL_WINDOW);
   const preq: { kind: DecisionKind; p: number; y: number }[] = [];
   for (let i = start; i < items.length; i++) {
     const r = sorted[i]!;
-    preq.push({ kind: r.kind, p: rawPrior(base, { kind: r.kind, ...(r.repo ? { repo: r.repo } : {}), context: r.context, ts: r.ts }, i).p, y: items[i]!.y });
+    preq.push({ kind: r.kind, p: rawPrior(base, { kind: r.kind, ...(r.repo ? { repo: r.repo } : {}), context: r.context, ts: r.ts, facts: items[i]!.facts }, i).p, y: items[i]!.y });
   }
   const global = fitPlatt(preq, { a: 1, b: 0 }, 5);
   const kinds = emptyKinds(global);
@@ -278,6 +309,7 @@ export function buildModel(records: V3Record[], opts: BuildOptions = {}): V3Mode
 
 /** Add a freshly labelled record without refitting (calibrators refit on the next buildModel). */
 export function addRecord(m: V3Model, r: V3Record): void {
+  addCondition(m.conditions, r);
   if (!isTrainable(r)) return;
   const it = toItem(r);
   const last = m.items.at(-1);

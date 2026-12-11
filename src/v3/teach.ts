@@ -7,6 +7,7 @@
  */
 import type { Store } from "../daemon/store.js";
 import { withPersonOption } from "../persona/situation.js";
+import { factsOf } from "../persona/conditions.js";
 import { buildModel, predict } from "./model.js";
 import { BINARY, loadRecords, OPT_CHECK, OPT_PROCEED, SOURCE_WEIGHT, type V3Record } from "./record.js";
 import { REVIEW_STAMP } from "./review.js";
@@ -17,7 +18,7 @@ type Records = Pick<Store, "listV3" | "listDecisions" | "listWork" | "listLabels
 const NOTHING_TO_SHOW = /^(predicted:|pre-review:|new prompt$|session (start|context)|re-anchor|context compaction$|finished$|stopped the agent)/;
 
 function usable(r: V3Record, kind: DecisionKind): boolean {
-  if (r.kind !== kind || (r.source !== "history" && r.source !== "live") || r.features.prereview) return false;
+  if (r.kind !== kind || (r.source !== "history" && r.source !== "live") || r.features.prereview || r.condition) return false;
   // Already counted as an example.
   if (r.source === "live" && r.pCheck !== undefined && r.choice !== undefined) return false;
   const what = r.context.replace(/^(ran|edited|wrote|deleted|asked judge): /, "").trim();
@@ -48,7 +49,7 @@ export function teachCards(store: Records, kind: DecisionKind, limit: number): C
   const contexts = new Set(picked.map((r) => r.context));
   const model = buildModel(all.filter((r) => !(r.kind === kind && contexts.has(r.context))));
   return picked.map((record) => {
-    const p = predict(model, { kind, ...(record.repo ? { repo: record.repo } : {}), context: record.context, ts: record.ts });
+    const p = predict(model, { kind, ...(record.repo ? { repo: record.repo } : {}), context: record.context, ts: record.ts, facts: factsOf(record.situation) });
     return { record, pCheck: Math.round(p.pCheck * 1000) / 1000, unsure: p.abstain };
   });
 }

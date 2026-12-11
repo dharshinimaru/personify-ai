@@ -58,8 +58,8 @@ describe("personify review", () => {
     expect(await reviewSession(store, io, { now: NOW, dir: t.env.personifyDir })).toBe(2);
     const out = io.out.join("\n");
     fits(out);
-    expect(out).toContain("3 to check (y = right · n = wrong · s = skip · q = quit)");
-    expect(out).toContain("Type y, n, s or q.");
+    expect(out).toContain("3 to check (y = right · n = wrong · d = it depends · s = skip · q = quit)");
+    expect(out).toContain("Type y, n, d, s or q.");
     expect(out).toContain("What would you have wanted?  1 let it through  2 ask me  3 type your own");
     expect(out).toMatch(/Saved\. (Scope|Done check): /);
     expect(out).toMatchSnapshot();

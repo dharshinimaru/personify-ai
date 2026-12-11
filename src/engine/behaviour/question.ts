@@ -50,7 +50,7 @@ export function pastAnswers(store: Store): PastAnswer[] {
     out.push({ category: r.category, ...(r.repo ? { repo: r.repo } : {}), options: r.options, ...(r.options[0] === "yes" ? { proposed: "yes" } : {}), chosen: r.answer });
   }
   for (const l of store.listLabels("quiz")) {
-    if (l.kind !== "question" || !l.chosen || !l.options) continue;
+    if (l.kind !== "question" || !l.chosen || l.chosen === "depends" || !l.options) continue;
     const category = classify(l.subject, ...l.options);
     out.push({ category: category === "done_ness" || category === "destructive" ? "ask_or_proceed" : category, ...(l.repo ? { repo: l.repo } : {}), options: l.options, ...(l.proposed ? { proposed: l.proposed } : {}), chosen: l.chosen, weight: EXTRA_WEIGHT });
   }

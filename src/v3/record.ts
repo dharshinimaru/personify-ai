@@ -13,6 +13,7 @@ import type { ChoicePoint } from "../cli/choices.js";
 import { CAUTIOUS } from "../cli/quizPredict.js";
 import { redactSummary } from "../ingest/decisions.js";
 import type { After, Choices, Condition, Situation, Strength, Touched } from "../persona/types.js";
+import { parseCondition } from "../persona/conditions.js";
 import { kindOf, type DecisionKind } from "./taxonomy.js";
 
 export type V3Source = "live" | "history" | "review" | "quiz" | "pr_review";
@@ -118,8 +119,14 @@ export function fromLabel(l: ExtraLabel): V3Record | undefined {
   const kind = kindOf(l.choiceKind ?? l.kind);
   if (!kind) return undefined;
   let choice: string | undefined;
+  const parsed = l.depends ? parseCondition(l.depends, l.ts) : undefined;
+  const condition = parsed?.features.length ? parsed : undefined;
+  // "It depends" with no pick: nothing to train on, but the model learns what that kind turns on.
+  if (l.chosen === "depends" || /^depends\b/i.test(l.chosen ?? "")) {
+    return condition ? { id: `l:${l.id}`, kind, ...(l.repo ? { repo: l.repo } : {}), ts: l.ts, context: clean(l.subject), features: {}, options: BINARY, source: "quiz", weight: SOURCE_WEIGHT.quiz, condition } : undefined;
+  }
   if (l.source === "quiz" && l.kind === "choice") {
-    if (!l.chosen || l.chosen === "depends" || /^depends\b/i.test(l.chosen)) return undefined;
+    if (!l.chosen) return undefined;
     choice = CAUTIOUS.test(l.chosen) ? OPT_CHECK : OPT_PROCEED;
   } else if (l.source === "quiz" && l.kind === "question" && l.chosen) {
     choice = CAUTIOUS.test(l.chosen) ? OPT_CHECK : OPT_PROCEED;
@@ -139,6 +146,7 @@ export function fromLabel(l: ExtraLabel): V3Record | undefined {
     choice,
     source: l.source === "pr_review" ? "pr_review" : "quiz",
     weight: SOURCE_WEIGHT[l.source === "pr_review" ? "pr_review" : "quiz"],
+    ...(condition ? { condition } : {}),
   };
 }
 

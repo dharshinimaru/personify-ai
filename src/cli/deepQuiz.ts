@@ -28,6 +28,7 @@ import { loadHistory } from "./history.js";
 import { USER_ID } from "./init.js";
 import type { CliEnv } from "./env.js";
 import type { Prompter } from "./io.js";
+import { DEPENDS_QUESTION } from "../persona/conditions.js";
 
 export const DEEP_PER_KIND = 20;
 export const DEEP_KEY = "quiz_deep";
@@ -300,7 +301,7 @@ export async function runDeepQuiz(store: Store, io: Prompter, questions: DeepQue
     return 0;
   }
   io.print(`  ${questions.length - pending.length} of ${questions.length} answered. Each question has no right answer: pick what you'd want from your agent.`);
-  io.print(`  Type a number (the last is "${DEPENDS_OPTION}"); Enter skips (it comes back next time); q stops.`);
+  io.print(`  Type a number (the last is "${DEPENDS_OPTION}", or just d); Enter skips (it comes back next time); q stops.`);
   if (opts.review) io.print("  Review mode: you'll see what you picked last time for the same kind of question. Those answers are kept apart when your consistency is measured.");
   let saved = 0;
   for (const q of pending) {
@@ -326,7 +327,7 @@ export async function runDeepQuiz(store: Store, io: Prompter, questions: DeepQue
         continue;
       }
       if (given.chosen === "depends" && !given.depends) {
-        const cond = (await io.ask("  Depends on what?")).trim();
+        const cond = (await io.ask(`  ${DEPENDS_QUESTION}`)).trim();
         if (io.eof()) {
           stop = true;
           given = undefined;

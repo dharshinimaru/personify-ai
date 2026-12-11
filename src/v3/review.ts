@@ -12,6 +12,8 @@ import type { DecisionKind } from "./taxonomy.js";
 import { labelOfKind } from "../ui/words.js";
 import { kindAsType } from "./trust.js";
 import { isForgotten } from "../engine/forgotten.js";
+import { factsOf, parseCondition } from "../persona/conditions.js";
+import type { Condition } from "../persona/types.js";
 import { firmWord, withPersonOption } from "../persona/situation.js";
 
 /** Bumped on every review so a running daemon rebuilds its model. */
@@ -48,6 +50,16 @@ export function applyReview(store: Pick<Store, "upsertV3" | "setKv">, r: V3Recor
   });
   store.upsertV3(next);
   store.setKv(REVIEW_STAMP, `${new Date().toISOString()}-${Math.random().toString(36).slice(2, 6)}`);
+  return next;
+}
+
+/** "It depends": no side to learn from, only what it turns on. Undefined when they said nothing. */
+export function applyDepends(store: Pick<Store, "upsertV3" | "setKv">, r: V3Record, words: string, now: Date = new Date()): V3Record | undefined {
+  const condition: Condition | undefined = parseCondition(words, now.toISOString());
+  if (!condition) return undefined;
+  const next: V3Record = { ...r, condition, reviewedAt: now.toISOString() };
+  store.upsertV3(next);
+  store.setKv(REVIEW_STAMP, `${now.toISOString()}-${Math.random().toString(36).slice(2, 6)}`);
   return next;
 }
 
@@ -92,5 +104,5 @@ export function candidateRule(store: Pick<Store, "listV3" | "listRules" | "getKv
 /** P(check) for the situation of `r`, from everything labelled now. */
 export function recalibrated(store: Pick<Store, "listV3" | "listDecisions" | "listWork" | "listLabels">, r: V3Record): number {
   const model = buildModel(loadRecords(store));
-  return predict(model, { kind: r.kind, ...(r.repo ? { repo: r.repo } : {}), context: r.context }).pCheck;
+  return predict(model, { kind: r.kind, ...(r.repo ? { repo: r.repo } : {}), context: r.context, facts: factsOf(r.situation) }).pCheck;
 }

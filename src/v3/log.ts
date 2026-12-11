@@ -20,7 +20,7 @@ export function lastSession(store: Pick<Store, "listV3">, unreviewed = false): s
   return all.at(-1)?.sessionId;
 }
 
-export const needsLook = (r: V3Record): boolean => r.worth === true && r.verdict === undefined;
+export const needsLook = (r: V3Record): boolean => r.worth === true && r.verdict === undefined && !r.condition;
 
 const doubt = (r: V3Record): number => (r.unsure ? 1 : 0) + (1 - (r.confidence ?? 1));
 

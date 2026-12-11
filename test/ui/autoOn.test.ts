@@ -337,7 +337,7 @@ describe("review --teach", () => {
     past(store, 30);
     const io = scriptedPrompter(["s", "huh", "q"]);
     expect(await teachSession(store, io, "done", { now: after(80), dir: t.env.personifyDir })).toBe(0);
-    expect(io.out.join("\n")).toContain("Type y, n, s or q.");
+    expect(io.out.join("\n")).toContain("Type y, n, d, s or q.");
     expect(store.listV3({ source: "review" })).toHaveLength(0);
     store.close();
   });

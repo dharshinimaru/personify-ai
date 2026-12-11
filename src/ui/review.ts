@@ -9,7 +9,8 @@ import type { Store } from "../daemon/store.js";
 import { personifyHome } from "../daemon/store.js";
 import { callsOf, lastSession, needsLook, ordered } from "../v3/log.js";
 import type { V3Record } from "../v3/record.js";
-import { applyReview, byTheirRule, candidateRule } from "../v3/review.js";
+import { applyDepends, applyReview, byTheirRule, candidateRule } from "../v3/review.js";
+import { DEPENDS_QUESTION } from "../persona/conditions.js";
 import { DAY3, userOff } from "../v3/autonomy.js";
 import { saveTaught, teachCards } from "../v3/teach.js";
 import { autoTurnOn, stuckLine } from "./autoOn.js";
@@ -83,7 +84,7 @@ export async function reviewSession(store: Store, io: Prompter, session?: string
     return 0;
   }
   const items = numbered(store, found);
-  io.print(`${items.length} to check (y = right · n = wrong · s = skip · q = quit)`);
+  io.print(`${items.length} to check (y = right · n = wrong · d = it depends · s = skip · q = quit)`);
   let done = 0;
   for (let i = 0; i < items.length && !io.eof(); i++) {
     const r = items[i]!;
@@ -92,11 +93,18 @@ export async function reviewSession(store: Store, io: Prompter, session?: string
     for (const l of card(r, now)) io.print(l);
     let a = "";
     for (;;) {
-      a = (await io.ask(`${INDENT}Was it right? y/n/s `)).trim().toLowerCase();
-      if (["y", "n", "s", "q", ""].includes(a) || io.eof()) break;
-      io.print(`${INDENT}Type y, n, s or q.`);
+      a = (await io.ask(`${INDENT}Was it right? y/n/d/s `)).trim().toLowerCase();
+      if (["y", "n", "d", "s", "q", ""].includes(a) || io.eof()) break;
+      io.print(`${INDENT}Type y, n, d, s or q.`);
     }
     if (a === "q") break;
+    if (a === "d") {
+      if (applyDepends(store, r, await io.ask(`${INDENT}${DEPENDS_QUESTION}`), now)) {
+        done++;
+        io.print(`${INDENT}Saved: it depends.`);
+      }
+      continue;
+    }
     if (a !== "y" && a !== "n") continue;
     let alt: { text: string; side?: string } | undefined;
     if (a === "n") {
@@ -157,7 +165,7 @@ export async function teachSession(store: Store, io: Prompter, ui: UiKind, o: { 
   io.print(need ? `${label}: ${plural(need, "more example")} needed to start helping.` : `${label}: ${plural(cards.length, "past decision")} to label.`);
   // A command or a file change is something it was about to do; anything else is what it said it had done.
   const askFor = (context: string): string => (/^(ran|edited|wrote|deleted): /.test(context) ? undefined : TEACH_ASK[ui]) ?? "Let it go ahead without a word?";
-  io.print("From your own sessions. (y = yes, fine · n = no, ask me · s = skip · q = quit)");
+  io.print("From your own sessions. (y = yes, fine · n = no, ask me · d = it depends · s = skip · q = quit)");
   let done = 0;
   for (let i = 0; i < cards.length && !io.eof(); i++) {
     const r = cards[i]!.record;
@@ -166,11 +174,15 @@ export async function teachSession(store: Store, io: Prompter, ui: UiKind, o: { 
     for (const l of wrapText(`The agent: ${whatOf(r)}`, INDENT)) io.print(l);
     let a = "";
     for (;;) {
-      a = (await io.ask(`${INDENT}${askFor(r.context)} y/n/s `)).trim().toLowerCase();
-      if (["y", "n", "s", "q", ""].includes(a) || io.eof()) break;
-      io.print(`${INDENT}Type y, n, s or q.`);
+      a = (await io.ask(`${INDENT}${askFor(r.context)} y/n/d/s `)).trim().toLowerCase();
+      if (["y", "n", "d", "s", "q", ""].includes(a) || io.eof()) break;
+      io.print(`${INDENT}Type y, n, d, s or q.`);
     }
     if (a === "q") break;
+    if (a === "d") {
+      if (applyDepends(store, r, await io.ask(`${INDENT}${DEPENDS_QUESTION}`), now)) io.print(`${INDENT}Saved: it depends.`);
+      continue;
+    }
     if (a !== "y" && a !== "n") continue;
     saveTaught(store, cards[i]!, a === "y", now);
     done++;

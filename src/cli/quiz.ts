@@ -20,6 +20,7 @@ import { loadHistory } from "./history.js";
 import { USER_ID } from "./init.js";
 import type { CliEnv } from "./env.js";
 import type { Prompter } from "./io.js";
+import { DEPENDS_QUESTION } from "../persona/conditions.js";
 
 export const QUIZ_SIZE = 10;
 const PER_KIND = { permission: 4, work: 2, done: 2, question: 2 } as const;
@@ -107,15 +108,18 @@ export async function runQuiz(store: Store, io: Prompter, cases: QuizCase[], now
     io.print("  Nothing to ask about yet.");
     return 0;
   }
-  io.print(`  ${cases.length} short cases from your own work. Enter skips one, q stops.`);
+  io.print(`  ${cases.length} short cases from your own work. d = it depends, Enter skips one, q stops.`);
   let saved = 0;
   for (const [i, c] of cases.entries()) {
     io.print("");
     const answer = (await io.ask(`${i + 1}. ${c.prompt}`)).toLowerCase();
     if (answer === "q" || io.eof()) break;
     const { prompt: _prompt, ...base } = c;
-    let given: Pick<ExtraLabel, "yes" | "chosen"> | undefined;
-    if (c.kind === "question") {
+    let given: Pick<ExtraLabel, "yes" | "chosen" | "depends"> | undefined;
+    if (answer === "d" || answer === "depends") {
+      const on = (await io.ask(`   ${DEPENDS_QUESTION}`)).trim();
+      if (on) given = { chosen: "depends", depends: redactSummary(on, 160) };
+    } else if (c.kind === "question") {
       const n = Number(answer);
       if (Number.isInteger(n) && n >= 1 && n <= c.options!.length) given = { chosen: c.options![n - 1]! };
     } else if (/^(y|yes|n|no)$/.test(answer)) {

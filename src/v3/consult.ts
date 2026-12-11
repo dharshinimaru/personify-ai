@@ -15,7 +15,8 @@
  * above zero; PostToolUse never waits for it.
  */
 import { performance } from "node:perf_hooks";
-import { describe, noteAnswer, track } from "../persona/capture.js";
+import { describe, noteAnswer, situationOf, track } from "../persona/capture.js";
+import { factsOf } from "../persona/conditions.js";
 import { withPersonOption } from "../persona/situation.js";
 import { redLineHit } from "../daemon/autoAnswer.js";
 import { parsePatch } from "../daemon/normalize/applyPatch.js";
@@ -478,7 +479,7 @@ async function onEvent(d: ConsultDeps, i: ConsultInput, st: SessionState, model:
       const guarded = patch === undefined ? { event, input: rawInput } : { event: { ...event, tool: { name: "Bash", input: {} } }, input: { command: parsePatch(patch).map((f) => `${f.op === "Delete" ? "rm" : "tee"} -- ${[...(f.from ? [f.from] : []), f.path].map(quoted).join(" ")}`).join("\n") } };
       const never = event.tool ? redLineHit(guarded.event, redLines, guarded.input) : null;
       const held = never !== null;
-      const s = { kind: a.kind, ...(event.repo ? { repo: event.repo } : {}), context: a.context, ts: event.timestamp };
+      const s = { kind: a.kind, ...(event.repo ? { repo: event.repo } : {}), context: a.context, ts: event.timestamp, facts: factsOf(situationOf(d.store, st, event)) };
       let pred = predict(model, s);
       let path: "fast" | "model" = "fast";
       if (pred.abstain && model.blend > 0 && d.scoring) {

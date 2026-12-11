@@ -79,7 +79,7 @@ const doubt = (r: V3Record): number => (r.unsure ? 1 : 0) + (1 - (r.confidence ?
 export function toCheck(store: Pick<Store, "listV3">, now: Date = new Date()): V3Record[] {
   const since = new Date(now.getTime() - TO_CHECK_DAYS * 86_400_000);
   const open = callsSince(store, since)
-    .filter((r) => r.worth === true && r.verdict === undefined && !byTheirRule(r) && !r.id.endsWith(":answered") && r.event !== "prompt_submit")
+    .filter((r) => r.worth === true && r.verdict === undefined && !r.condition && !byTheirRule(r) && !r.id.endsWith(":answered") && r.event !== "prompt_submit")
     .sort((a, b) => doubt(b) - doubt(a) || b.ts.localeCompare(a.ts));
   const seen = new Set<string>();
   return open
