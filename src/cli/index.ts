@@ -26,6 +26,10 @@ import { realLoginItem } from "./loginItem.js";
 import { pauseCommand } from "./pauseCmd.js";
 import { redlinesCommand } from "./redlinesCmd.js";
 import { askShare, mayAskAfter, shareCommand } from "./shareCmd.js";
+import { askPendingWhy, pendingQuestion } from "../persona/reason.js";
+import { openSnapshotStore, openStore } from "../daemon/store.js";
+import { existsSync } from "node:fs";
+import type { CliEnv } from "./env.js";
 import { replayCommand } from "./replayCmd.js";
 import { evalCommand } from "./eval.js";
 import { deepQuizCommand } from "./deepQuiz.js";
@@ -98,15 +102,34 @@ function usage(commands: Record<string, string> = COMMANDS, head = "usage: perso
 
 const runClaude = (args: string[]): void => void execFileSync("claude", args, { stdio: "ignore", timeout: 30_000 });
 
+/** Commands that never carry a question: they run inside an agent, ask their own, or are leaving. */
+const QUIET = new Set(["init", "share", "statusline", "mcp", "watch", "disconnect", "forget", "help", "--help", "-h"]);
+
+export function mayAskWhy(command: string, env: CliEnv, tty: boolean): boolean {
+  if (!tty || QUIET.has(command) || !existsSync(env.dbPath)) return false;
+  const store = openSnapshotStore(env.dbPath);
+  try {
+    return pendingQuestion(store) !== undefined;
+  } finally {
+    store.close();
+  }
+}
+
 /** Installs from before sharing existed are asked once, after a command typed at a terminal. */
 async function askOnce(command: string): Promise<void> {
   const env = makeEnv(homedir());
-  if (!mayAskAfter(command, env, process.stdin.isTTY === true && process.stdout.isTTY === true)) return;
+  const tty = process.stdin.isTTY === true && process.stdout.isTTY === true;
+  // One question after a command, at most.
+  const share = mayAskAfter(command, env, tty);
+  if (!share && !mayAskWhy(command, env, tty)) return;
   const io = readlinePrompter();
+  const store = share ? undefined : openStore(env.dbPath);
   try {
     io.print();
-    await askShare(io, env);
+    if (store) await askPendingWhy(io, store);
+    else await askShare(io, env);
   } finally {
+    store?.close();
     io.close();
   }
 }

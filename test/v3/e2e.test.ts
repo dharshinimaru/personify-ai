@@ -121,7 +121,7 @@ describe("v3 end to end", () => {
     for (let i = 0; i < 3; i++) {
       store.upsertV3({ id: `c${i}`, kind: "git", repo: "app", sessionId: "r", ts: at(i), context: "ran: git commit", features: {}, options: ["proceed", "check"], source: "live", weight: 2, event: "pre_tool", outcome: "proceed", confidence: 0.6, worth: true });
     }
-    const io = scriptedPrompter(["n", "2", "n", "2", "n", "2", "y"]);
+    const io = scriptedPrompter(["n", "2", "", "n", "2", "", "n", "2", "", "y"]);
     await reviewSession(store, io, "r");
     expect(store.listRules({ activeOnly: true })).toMatchObject([{ text: "Ask before deciding on git.", confirmedByUser: true, scope: { kind: "repo", repo: "app" } }]);
   });

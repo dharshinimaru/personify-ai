@@ -54,7 +54,7 @@ describe("personify log and why", () => {
 describe("personify review", () => {
   it("quick cards: each answer saves at once and says what changed", async () => {
     const store = seeded();
-    const io = scriptedPrompter(["huh", "y", "n", "2", "q"]);
+    const io = scriptedPrompter(["huh", "y", "n", "2", "", "q"]);
     expect(await reviewSession(store, io, { now: NOW, dir: t.env.personifyDir })).toBe(2);
     const out = io.out.join("\n");
     fits(out);

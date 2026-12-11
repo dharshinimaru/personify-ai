@@ -17,6 +17,7 @@
 import { performance } from "node:perf_hooks";
 import { describe, noteAnswer, situationOf, track } from "../persona/capture.js";
 import { factsOf } from "../persona/conditions.js";
+import { noteCorrection, setPending } from "../persona/reason.js";
 import { withPersonOption } from "../persona/situation.js";
 import { redLineHit } from "../daemon/autoAnswer.js";
 import { parsePatch } from "../daemon/normalize/applyPatch.js";
@@ -376,11 +377,13 @@ async function onEvent(d: ConsultDeps, i: ConsultInput, st: SessionState, model:
         const o = overrideLast(d.store, event.sessionId, (r) => learn(d.store, r));
         if (o) {
           if (!o.refused) st.override = { context: o.record.context, stop: o.record.event === "stop" };
+          if (!o.refused) setPending(d.store, { id: o.record.id, at: event.timestamp, how: "override" });
           const text = o.refused ? "Personify: credentials stay held. The user has to approve that one themselves." : "Personify: noted. Go ahead; that won't be stopped again for this request.";
           if (event.agent === "cursor") st.queued.push(text);
           else res.extra.push(text);
         }
       }
+      else noteCorrection(d.store, event.sessionId, i.raw && typeof i.raw === "object" ? (i.raw as Record<string, unknown>).prompt : undefined, event.timestamp);
       // The user's message is the label for what the agent did before it.
       labelPending(d.store, event.sessionId, i.raw && typeof i.raw === "object" ? (i.raw as Record<string, unknown>).prompt : undefined, (r) => learn(d.store, r), event.timestamp, st.stopAt);
       delete st.stopAt;

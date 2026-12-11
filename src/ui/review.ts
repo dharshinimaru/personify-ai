@@ -11,6 +11,7 @@ import { callsOf, lastSession, needsLook, ordered } from "../v3/log.js";
 import type { V3Record } from "../v3/record.js";
 import { applyDepends, applyReview, byTheirRule, candidateRule } from "../v3/review.js";
 import { DEPENDS_QUESTION } from "../persona/conditions.js";
+import { offerReasonRule, saveWhy, WHY_PROMPT, whyAsker } from "../persona/reason.js";
 import { DAY3, userOff } from "../v3/autonomy.js";
 import { saveTaught, teachCards } from "../v3/teach.js";
 import { autoTurnOn, stuckLine } from "./autoOn.js";
@@ -84,6 +85,7 @@ export async function reviewSession(store: Store, io: Prompter, session?: string
     return 0;
   }
   const items = numbered(store, found);
+  const asksWhy = whyAsker(store);
   io.print(`${items.length} to check (y = right · n = wrong · d = it depends · s = skip · q = quit)`);
   let done = 0;
   for (let i = 0; i < items.length && !io.eof(); i++) {
@@ -117,8 +119,9 @@ export async function reviewSession(store: Store, io: Prompter, session?: string
         alt = own ? { text: own } : undefined;
       }
     }
-    const next = applyReview(store, r, a === "y" ? "right" : "wrong", alt);
+    let next = applyReview(store, r, a === "y" ? "right" : "wrong", alt);
     done++;
+    if (asksWhy(a === "n") && !io.eof()) next = saveWhy(store, next.id, await io.ask(`${INDENT}${WHY_PROMPT}`), now) ?? next;
     io.print(`${INDENT}Saved. ${progressOf(store, o.dir ?? personifyHome(), next)}`);
     const rule = candidateRule(store, next);
     if (rule) {
@@ -127,7 +130,7 @@ export async function reviewSession(store: Store, io: Prompter, session?: string
         store.upsertRule({ ...rule, confirmedByUser: true, active: true });
         io.print(`${INDENT}Rule added.`);
       } else io.print(`${INDENT}Kept as a suggestion (not active).`);
-    }
+    } else await offerReasonRule(store, io, next, INDENT, now);
   }
   io.print("");
   io.print(`Checked ${done}.`);
@@ -167,6 +170,7 @@ export async function teachSession(store: Store, io: Prompter, ui: UiKind, o: { 
   const askFor = (context: string): string => (/^(ran|edited|wrote|deleted): /.test(context) ? undefined : TEACH_ASK[ui]) ?? "Let it go ahead without a word?";
   io.print("From your own sessions. (y = yes, fine · n = no, ask me · d = it depends · s = skip · q = quit)");
   let done = 0;
+  const asksWhy = whyAsker(store);
   for (let i = 0; i < cards.length && !io.eof(); i++) {
     const r = cards[i]!.record;
     io.print("");
@@ -184,8 +188,12 @@ export async function teachSession(store: Store, io: Prompter, ui: UiKind, o: { 
       continue;
     }
     if (a !== "y" && a !== "n") continue;
-    saveTaught(store, cards[i]!, a === "y", now);
+    const taught = saveTaught(store, cards[i]!, a === "y", now);
     done++;
+    if (asksWhy(a === "n") && !io.eof()) {
+      const saved = saveWhy(store, taught.id, await io.ask(`${INDENT}${WHY_PROMPT}`), now);
+      if (saved) await offerReasonRule(store, io, saved, INDENT, now);
+    }
     const count = checked();
     io.print(`${INDENT}Saved. ${label}: ${count}${count < DAY3.minChecked ? ` of ${DAY3.minChecked}` : " checked"}`);
   }
