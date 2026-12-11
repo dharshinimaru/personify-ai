@@ -23,7 +23,7 @@ Also: on a new task it can ask up to three questions up front, in one message. O
 
 `personify` is the home screen: today, and how far along each kind is. `personify log` says what it did or would have done and why, `personify why <number>` gives the full reason, and `personify review` deals quick cards (y / n / s) and learns at once. Telling your agent "do it anyway" lets a stopped action through once and counts as a correction. Once a day, in the evening, you get one line: how many calls, and how often it agreed with you.
 
-Every kind of decision is **Learning** (guessing silently, nothing changes for your agent), **Ready** (proven, waiting for you), **On** (acts for you) or **Paused** (it drifted; back to asking you). `personify on <kind>` / `personify off <kind>`.
+Every kind of decision is **Learning** (guessing silently, nothing changes for your agent), **Ready** (proven), **On** (acts for you) or **Paused** (it drifted; back to asking you). A kind turns on by itself once it has proven it matches you, and you're told; `personify settings auto-on off` makes it wait for you instead. `personify on <kind>` / `personify off <kind>`.
 
 **Does it help?** Not yet shown. `personify dev experiment start` runs half your sessions with it only watching; the home screen reports the difference once there are enough. The rule for reading it was written down first ([V3-EXPERIMENT.md](V3-EXPERIMENT.md)).
 
@@ -32,7 +32,7 @@ Every kind of decision is **Learning** (guessing silently, nothing changes for y
 1. **Learn.** With your consent, it reads your past Claude Code sessions on your machine and finds the moments you approved, refused, corrected or answered an agent.
 2. **Watch.** Hooks in your agents let it guess silently. You still decide everything, and it keeps score.
 3. **Earn.** Each kind of decision becomes *ready* only when it has seen at least 50 of your answers, would have acted at least 20 times, was right on at least 90% of those, has 10 cases you decided live, and none of the last 10 were wrong. It also needs a calibration error under 0.05: "90% sure" has to mean right 9 times in 10.
-4. **Act.** You turn a ready one on with `personify on <kind>` (for one repo: `personify auto on <type> --repo <name>`). Stop, correct or reverse something it did, and that type goes straight back to asking you. A type you turned on stays on if its calibration slips later; the home screen warns you instead.
+4. **Act.** A ready one turns on by itself (with `auto-on off`: `personify on <kind>`, or for one repo `personify auto on <type> --repo <name>`). Stop, correct or reverse something it did, and that type goes straight back to asking you. A type you turned on stays on if its calibration slips later; the home screen warns you instead.
 
 The home screen also shows your **rework rate**: the share of agent turns that changed files which you then edited or reverted, this week against the four weeks before.
 
@@ -109,8 +109,8 @@ It learns before it helps. That wait is the point: it only acts once it has prov
 | --- | --- |
 | **Today: set up** | A few minutes, plus the one-time 4 GB model download. You pick which repos it may learn from, and it reads your Claude Code history. |
 | **Next few sessions: it learns** | You answer prompts as usual. It guesses each one silently and keeps score. `personify` shows how close it is. |
-| **When it's proven: you get a notification** | With Claude Code history, as few as 10 live prompts. Without, about 50. It needs 90%+ accuracy and no recent misses. |
-| **You decide: turn it on** | Run `personify on prompts`. It answers routine prompts for you, and tells you the first time it does. Correct it once and it goes back to learning. |
+| **Day 3: something is on** | A kind with 15 checked examples that was right on 85% or more turns on in **suggests only** mode: it may add a one-line correction or ask you, never answers for you and never sends work back. With fewer examples it asks you for the rest (`personify review --teach <kind>`, about 2 minutes). Below 85%, it says so and keeps learning. |
+| **When it's proven: it turns on and tells you** | With Claude Code history, as few as 10 live prompts. Without, about 50. It needs 90%+ accuracy and no recent misses. Correct it once and it goes back to learning. `personify off <kind>` turns it off. |
 
 Permission prompts are scored and answered in Claude Code, Cursor and Codex. Each agent earns its own trust: turning a kind on for one never turns it on for another (`personify auto on <type> --agent cursor`).
 
@@ -119,7 +119,7 @@ Cursor asks its hook before **every** shell command, including ones it would run
 ## What it never decides for you
 
 - **Credential access:** keychain, `~/.ssh`, `.env` files and tokens. Always on.
-- **Red lines you choose:** deleting files, force push, database migrations, and any paths you protect (for example `db/schema.sql` or `**/migrations/**`). Change them any time with `personify redlines`.
+- **Red lines you choose:** deleting files, force push, database migrations, and any paths you protect (for example `db/schema.sql` or `**/migrations/**`). Change them any time with `personify redlines`. A red line matches what a command does, not the words in it: mentioning one in a commit message or a file being written doesn't hold anything.
 - **Destructive actions** are never auto-answered, whatever your history says.
 - **Anything that spends money, sends messages or touches external services**, and any question that would add work.
 - Questions about credentials or destructive steps.
@@ -131,6 +131,7 @@ When Personify is unsure, it asks. When its daemon or model is down, hooks step 
 - Everything lives under `~/.personify`. The daemon listens on `127.0.0.1` only.
 - The model runs locally through Ollama. Nothing is uploaded, to us or anyone.
 - It keeps short, redacted decision records and rules, never raw code or raw prompt text.
+- Each session's audit is saved under `~/.personify/sessions/`, redacted: at most the first line of your task, never code.
 - It never reads `.env*` files, credentials, keys, `~/.ssh`, `~/.aws`, agent auth files, shell history or browser data.
 - Every file read and model call is logged in `~/.personify/audit.log`.
 
@@ -141,18 +142,24 @@ When Personify is unsure, it asks. When its daemon or model is down, hooks step 
 | `personify` | Home: today, and how far along each kind is (`personify status` shows every kind) |
 | `personify init` | Set up, or re-run setup (`--yes` takes the recommended choices) |
 | `personify log` | What it did or would have done, and why |
+| `personify audit` | Everything it did in your last session (`--list`, `audit 2`, `--open`) |
+| `personify watch` | A live line for every call, for a spare terminal tab |
+| `personify doctor` | Is it working? Checks each part and says how to fix it |
 | `personify review` | Say where it was right or wrong; the same correction three times becomes a rule you can confirm |
 | `personify why <number>` | The full reason for one call |
 | `personify on <kind>` / `off <kind>` | Let it act for one kind, or stop (`all` works) |
 | `personify redlines` | View and change red lines |
+| `personify forget` | Drop a rule it learned, for good: a number or a few words |
+| `personify settings` | `settings auto-on off`: kinds wait for you instead of turning on |
+| `personify statusline add` / `off` | The one-line status under Claude Code |
 | `personify pause --repo <path>` | Ignore one repo |
 | `personify disconnect` | Disconnect your agents (keeps your data) |
 
-Everything else is under `personify dev`: `status --details` (the numbers underneath), `rules`, `forget`, `auto`, `eval`, `experiment`, `latency`, `quiz`, `replay`, `import-reviews`, `mcp`, `agent-tool`, `model`, `trust`, `inbox`, `report`, `away`, `audit`, `name`. The old names still work without `dev`.
+Everything else is under `personify dev`: `status --details` (the numbers underneath), `rules`, `forget`, `auto`, `eval`, `experiment`, `latency`, `quiz`, `replay`, `import-reviews`, `mcp`, `agent-tool`, `model`, `trust`, `inbox`, `report`, `away`, `signals`, `name`. The old names still work without `dev`.
 
 ## Let your agent ask first
 
-`personify mcp` is a local MCP server with one tool, `judge`. The agent passes a decision kind with a one-sentence situation, or one of a command, a summary of a change with its paths, a question with options, or its "done" claim, and gets back `act`, `ask` or `hold` with a confidence, a reason and what that rests on. `act` only for kinds you turned on; red lines, credentials and destructive actions are always `hold`. It reads, and never records or learns.
+`personify mcp` is a local MCP server with one tool, `judge`. The agent passes a decision kind with a one-sentence situation, or one of a command, a summary of a change with its paths, a question with options, or its "done" claim, and gets back `act`, `ask` or `hold` with a confidence, a reason and what that rests on. `act` only for kinds that are fully on; red lines, credentials and destructive actions are always `hold`. It reads, and never records or learns.
 
 ```
 claude mcp add personify -- personify mcp
