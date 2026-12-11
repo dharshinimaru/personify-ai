@@ -21,7 +21,7 @@ Each hook gets one of four outcomes:
 
 Also: on a new task it can ask up to three questions up front, in one message. On long runs it repeats the goal and your preferences to the agent. Before hand-off it predicts whether you'd send the work back, and (once that has earned your trust) returns it with a fix list, at most twice.
 
-`personify` is the home screen: today, and how far along each kind is. `personify log` says what it did or would have done and why, `personify why <number>` gives the full reason, and `personify review` deals quick cards (y / n / s) and learns at once. Telling your agent "do it anyway" lets a stopped action through once and counts as a correction. Once a day, in the evening, you get one line: how many calls, and how often it agreed with you.
+`personify` is the home screen: today, and how far along each kind is. `personify log` says what it did or would have done and why, `personify why <number>` gives the full reason, and `personify review` deals quick cards (y / n / d = it depends / s) and learns at once. Now and then it asks why, in one optional line. `personify me` shows how you decide, as it understands it, with the number of decisions behind each line. Telling your agent "do it anyway" lets a stopped action through once and counts as a correction. Once a day, in the evening, you get one line: how many calls, and how often it agreed with you.
 
 Every kind of decision is **Learning** (guessing silently, nothing changes for your agent), **Ready** (proven), **On** (acts for you) or **Paused** (it drifted; back to asking you). A kind turns on by itself once it has proven it matches you, and you're told; `personify settings auto-on off` makes it wait for you instead. `personify on <kind>` / `personify off <kind>`.
 
@@ -148,6 +148,7 @@ When Personify is unsure, it asks. When its daemon or model is down, hooks step 
 | `personify doctor` | Is it working? Checks each part and says how to fix it |
 | `personify review` | Say where it was right or wrong; the same correction three times becomes a rule you can confirm |
 | `personify why <number>` | The full reason for one call |
+| `personify me` | How you decide, in plain words, from your own answers (also `personify dev persona`) |
 | `personify on <kind>` / `off <kind>` | Let it act for one kind, or stop (`all` works) |
 | `personify redlines` | View and change red lines |
 | `personify share` | `share on` / `off` / `status` / `text on` / `text off` / `--preview` / `--delete`: the opt-in usage numbers, redacted examples and, if you also say yes, your scrubbed explanations |

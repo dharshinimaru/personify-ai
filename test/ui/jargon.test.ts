@@ -27,7 +27,10 @@ import { buildChecklist } from "../../src/engine/stopCheck.js";
 import { homeLines } from "../../src/ui/home.js";
 import { reviewSession, teachSession } from "../../src/ui/review.js";
 import { settingsCommand } from "../../src/cli/settingsCmd.js";
-import { askShare, shareCommand } from "../../src/cli/shareCmd.js";
+import { askShare, shareCommand, TEXT_QUESTION } from "../../src/cli/shareCmd.js";
+import { meLines } from "../../src/persona/me.js";
+import { DEPENDS_QUESTION } from "../../src/persona/conditions.js";
+import { WHY_PROMPT } from "../../src/persona/reason.js";
 import { onText, stuckLine, suggestText, teachText, verySureText } from "../../src/ui/autoOn.js";
 import { kindRows } from "../../src/ui/kinds.js";
 import { announceKinds, dailyDigest } from "../../src/ui/notify.js";
@@ -94,6 +97,19 @@ function everyCall(store: Store): void {
 describe("no jargon on any default screen", () => {
   it("catches the banned words", () => {
     for (const bad of ["in shadow", "WATCHING", "ECE 0.01", "kind: scope", "the daemon", "hooks installed", "ask_or_proceed", "v3 model"]) expect(BANNED.test(bad)).toBe(true);
+  });
+
+  it("how you decide, and the new questions", () => {
+    t = tempHome();
+    const store = setUp(t.env);
+    everyCall(store);
+    for (const kind of DECISION_KINDS) calls(store, kind, 12, 11);
+    const lines = meLines(store.listV3(), store.getSettings("local")!.redLines);
+    store.close();
+    for (const kind of DECISION_KINDS) expect(lines.join("\n")).toContain(UI_KINDS.map((k) => UI[k]).find((w) => w.kind === kind)!.label);
+    clean("me", lines.join("\n"));
+    clean("me, nothing yet", meLines([], []).join("\n"));
+    clean("questions", [...TEXT_QUESTION, DEPENDS_QUESTION, WHY_PROMPT].join("\n"));
   });
 
   it("init, asked and --yes", async () => {

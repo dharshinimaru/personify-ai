@@ -6,6 +6,7 @@
  * It does not relocate agent configs such as ~/.claude.
  */
 import { realpathSync } from "node:fs";
+import { meCommand } from "../persona/me.js";
 import { homedir } from "node:os";
 import { pathToFileURL } from "node:url";
 import { auditCommand } from "./audit.js";
@@ -61,6 +62,7 @@ export const COMMANDS: Record<string, string> = {
   doctor: "is it working? checks each part and says how to fix it",
   review: "tell it where it was right or wrong (`review --teach <kind>`: quick examples)",
   why: "the full reason for one call: why <number>",
+  me: "how you decide, in plain words, from your own answers",
   "on / off": "let it act for one kind, or stop: on done · off all",
   redlines: "what it will never decide for you",
   share: "send usage numbers and redacted examples: share on | off | status | text on/off | --preview | --delete",
@@ -73,6 +75,7 @@ export const COMMANDS: Record<string, string> = {
 
 /** `personify dev <cmd>`. They also still work without `dev`, so existing setups keep working. */
 export const DEV_COMMANDS: Record<string, string> = {
+  persona: "the same as `me`: how you decide, from your own records",
   status: "every kind; `status --details` for the numbers underneath",
   rules: "list rules; `rules confirm <code>`, `rules --forgotten`, `rules restore <number>`",
   forget: "delete one rule (`forget 3`), one repo's records (`forget --repo <name>`), or `forget --all [--yes]`",
@@ -202,6 +205,12 @@ async function run(argv: string[]): Promise<number> {
       return watchCommand(env, { once: rest.includes("--once") });
     case "doctor": {
       const r = await doctorCommand(env);
+      print(r.lines);
+      return r.code;
+    }
+    case "me":
+    case "persona": {
+      const r = meCommand(env);
       print(r.lines);
       return r.code;
     }

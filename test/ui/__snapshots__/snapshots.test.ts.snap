@@ -11,6 +11,7 @@ exports[`help > lists the everyday commands 1`] = `
   doctor          is it working? checks each part and says how to fix it
   review          tell it where it was right or wrong (\`review --teach <kind>\`: quick examples)
   why             the full reason for one call: why <number>
+  me              how you decide, in plain words, from your own answers
   on / off        let it act for one kind, or stop: on done · off all
   redlines        what it will never decide for you
   share           send usage numbers and redacted examples: share on | off | status | text on/off | --preview | --delete
@@ -33,6 +34,7 @@ usage: personify <command>
   doctor          is it working? checks each part and says how to fix it
   review          tell it where it was right or wrong (\`review --teach <kind>\`: quick examples)
   why             the full reason for one call: why <number>
+  me              how you decide, in plain words, from your own answers
   on / off        let it act for one kind, or stop: on done · off all
   redlines        what it will never decide for you
   share           send usage numbers and redacted examples: share on | off | status | text on/off | --preview | --delete
