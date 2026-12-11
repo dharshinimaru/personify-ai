@@ -12,6 +12,7 @@ import type { Store } from "../daemon/store.js";
 import type { ChoicePoint } from "../cli/choices.js";
 import { CAUTIOUS } from "../cli/quizPredict.js";
 import { redactSummary } from "../ingest/decisions.js";
+import type { After, Choices, Condition, Situation, Strength, Touched } from "../persona/types.js";
 import { kindOf, type DecisionKind } from "./taxonomy.js";
 
 export type V3Source = "live" | "history" | "review" | "quiz" | "pr_review";
@@ -69,6 +70,24 @@ export interface V3Record {
   reviewedAt?: string;
   /** What they would have done instead, in their words (redacted). */
   alt?: string;
+
+  // ─── the person's judgment (src/persona) ───
+  situation?: Situation;
+  choices?: Choices;
+  /** Why they chose it, in their words (redacted). Not `reason`, which is Personify's own. */
+  why?: string;
+  whyAt?: string;
+  /** When their rule flips. */
+  condition?: Condition;
+  strength?: Strength;
+  /** Repo-relative files this call changed or was about to. */
+  files?: string[];
+  /** How the agent left them, for the 24-hour check. */
+  touched?: Touched;
+  /** Whether it held up a day later: a label of its own, apart from `choice`. */
+  after?: After;
+  /** The person said to do it anyway: what Personify stopped went through. */
+  overridden?: boolean;
   /** The short number `log`, `why` and `review` show; given the first time it is listed. */
   n?: number;
 }

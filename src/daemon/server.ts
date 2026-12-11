@@ -25,6 +25,7 @@ import { awaySince, holdWhileAway, noteUser, type Stretch } from "./away.js";
 import { awaySummary, isEmpty, oneLine, renderAway } from "./awayReport.js";
 import { userName } from "../engine/localLlm.js";
 import { askedFor } from "./agentRules.js";
+import { notePermission } from "../persona/capture.js";
 import { gatesFor, trustLevel } from "./trust.js";
 import { noteAnswered, notifyFirstAnswer } from "./firstAnswer.js";
 import { repoFromCwd } from "../engine/repoScope.js";
@@ -452,6 +453,7 @@ async function answer(req: EventRequest, store: Store | undefined, deps: HandleD
  */
 export function onPermissionRecord(rec: PermissionRecord, dir: string | null, store: Store, notifier: Notifier, log?: (m: string) => void): void {
   try {
+    notePermission(store, rec);
     if (!dir) return;
     const agent = rec.agent ?? "claude_code";
     if (rec.auto && rec.outcome !== "accepted") {

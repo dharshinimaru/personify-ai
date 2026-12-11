@@ -12,6 +12,7 @@ import type { DecisionKind } from "./taxonomy.js";
 import { labelOfKind } from "../ui/words.js";
 import { kindAsType } from "./trust.js";
 import { isForgotten } from "../engine/forgotten.js";
+import { firmWord, withPersonOption } from "../persona/situation.js";
 
 /** Bumped on every review so a running daemon rebuilds its model. */
 export const REVIEW_STAMP = "v3_review_stamp";
@@ -34,15 +35,17 @@ const other = (s: Side): Side => (s === "proceed" ? "check" : "proceed");
 export function applyReview(store: Pick<Store, "upsertV3" | "setKv">, r: V3Record, verdict: "right" | "wrong", alt?: { text: string; side?: string }): V3Record {
   const took = sideTaken(r);
   const choice = verdict === "right" ? took : (alt?.side ?? other(took));
-  const next: V3Record = {
+  const words = alt?.text ? firmWord(alt.text) : undefined;
+  const next: V3Record = withPersonOption({
     ...r,
+    ...(words ? { strength: { ...r.strength, words } } : {}),
     source: "review",
     weight: SOURCE_WEIGHT.review,
     choice,
     verdict,
     reviewedAt: new Date().toISOString(),
     ...(verdict === "wrong" && alt?.text ? { alt: redactSummary(alt.text, 120) } : {}),
-  };
+  });
   store.upsertV3(next);
   store.setKv(REVIEW_STAMP, `${new Date().toISOString()}-${Math.random().toString(36).slice(2, 6)}`);
   return next;

@@ -15,6 +15,8 @@
  * above zero; PostToolUse never waits for it.
  */
 import { performance } from "node:perf_hooks";
+import { describe, noteAnswer, track } from "../persona/capture.js";
+import { withPersonOption } from "../persona/situation.js";
 import { redLineHit } from "../daemon/autoAnswer.js";
 import { parsePatch } from "../daemon/normalize/applyPatch.js";
 import type { ScoringEngine } from "../daemon/localScoring.js";
@@ -301,7 +303,11 @@ export async function consult(d: ConsultDeps, i: ConsultInput): Promise<HookActi
     const arm = armFor(d.store, event.sessionId, event.repo);
     const send = arm === "on";
     const model = modelFor(d.store);
+    const root = i.info.root ?? event.cwd;
+    track(st, event, i.raw, root, consented(d.store, root));
     const res = await onEvent(d, i, st, model, send);
+    describe(d.store, st, event, i.raw, root);
+    if (event.kind === "post_tool" && event.tool?.name === "AskUserQuestion" && !event.toolFailed) noteAnswer(d.store, event.sessionId, i.raw && typeof i.raw === "object" ? (i.raw as Record<string, unknown>).tool_response : undefined);
     usedModel = res.usedModel;
     const hold = res.override?.action === "escalate" && res.redLine === true;
     if (send) {
@@ -375,7 +381,8 @@ async function onEvent(d: ConsultDeps, i: ConsultInput, st: SessionState, model:
         }
       }
       // The user's message is the label for what the agent did before it.
-      labelPending(d.store, event.sessionId, i.raw && typeof i.raw === "object" ? (i.raw as Record<string, unknown>).prompt : undefined, (r) => learn(d.store, r), event.timestamp);
+      labelPending(d.store, event.sessionId, i.raw && typeof i.raw === "object" ? (i.raw as Record<string, unknown>).prompt : undefined, (r) => learn(d.store, r), event.timestamp, st.stopAt);
+      delete st.stopAt;
       st.loops = 0;
       st.todo = false;
       const root = info.root ?? event.cwd;
@@ -577,7 +584,9 @@ export function logAnswered(store: Store, event: AgentEvent): void {
   try {
     const repo = repoFromCwd(event.cwd, event.repo).repo;
     const a = actionOf(event);
-    log({ store }, repo ? { ...event, repo } : event, "on", { outcome: "proceed", reason: "answered the permission prompt for you", kind: a.kind, context: a.context, ms: 0, path: "none", worth: false, suffix: ":answered" });
+    const at = repo ? { ...event, repo } : event;
+    log({ store }, at, "on", { outcome: "proceed", reason: "answered the permission prompt for you", kind: a.kind, context: a.context, ms: 0, path: "none", worth: false, suffix: ":answered" });
+    describe(store, loadSession(store, event.sessionId), at, {}, event.cwd);
   } catch {
     /* logging must never cost the hook */
   }
@@ -587,7 +596,7 @@ export function logAnswered(store: Store, event: AgentEvent): void {
 function markInterrupted(store: Store, sessionId: string, learned: (r: V3Record) => void): void {
   const last = store.listV3({ sessionId, source: "live" }).filter((r) => r.choice === undefined && r.event === "pre_tool").pop();
   if (!last) return;
-  const next: V3Record = { ...last, choice: "check" };
+  const next: V3Record = withPersonOption({ ...last, choice: "check" }, "", true);
   store.upsertV3(next);
   learned(next);
 }

@@ -6,6 +6,7 @@
  * flatter the kind: it only counts as right where the rest of your history already pointed there.
  */
 import type { Store } from "../daemon/store.js";
+import { withPersonOption } from "../persona/situation.js";
 import { buildModel, predict } from "./model.js";
 import { BINARY, loadRecords, OPT_CHECK, OPT_PROCEED, SOURCE_WEIGHT, type V3Record } from "./record.js";
 import { REVIEW_STAMP } from "./review.js";
@@ -56,7 +57,7 @@ export function teachCards(store: Records, kind: DecisionKind, limit: number): C
 export function saveTaught(store: Pick<Store, "upsertV3" | "setKv">, card: Card, goAhead: boolean, now: Date = new Date()): V3Record {
   const choice = goAhead ? OPT_PROCEED : OPT_CHECK;
   const { outcome: _o, shadow: _s, reason: _r, n: _n, ...rest } = card.record;
-  const next: V3Record = {
+  const next: V3Record = withPersonOption({
     ...rest,
     options: BINARY,
     choice,
@@ -67,7 +68,7 @@ export function saveTaught(store: Pick<Store, "upsertV3" | "setKv">, card: Card,
     features: { ...card.record.features, taught: 1 },
     reviewedAt: now.toISOString(),
     verdict: (card.pCheck >= 0.5) === (choice === OPT_CHECK) ? "right" : "wrong",
-  };
+  });
   store.upsertV3(next);
   store.setKv(REVIEW_STAMP, `${now.toISOString()}-${Math.random().toString(36).slice(2, 6)}`);
   return next;

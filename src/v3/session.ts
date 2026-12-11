@@ -5,6 +5,8 @@
 import type { GitSnapshot } from "../ingest/gitTurns.js";
 import type { Forbidden } from "./explicit.js";
 import type { Store } from "../daemon/store.js";
+import type { RepoFacts } from "../persona/situation.js";
+import type { Stage, TaskType } from "../persona/types.js";
 
 export interface SessionState {
   /** Hook events seen. */
@@ -39,6 +41,19 @@ export interface SessionState {
   git?: GitSnapshot;
   /** What the user said to do anyway: let through once in this turn. */
   override?: { context: string; stop: boolean };
+  /** About the prompt being worked on, from local rules: never its words. */
+  promptAt?: string;
+  taskType?: TaskType;
+  deadline?: boolean;
+  stageSaid?: Stage;
+  repoFacts?: RepoFacts;
+  /** Repo-relative files edited in the session, and in this turn. */
+  files?: string[];
+  turnFiles?: string[];
+  turnLines?: number;
+  testsRan?: boolean;
+  /** When the agent last stopped: the next message is timed from it. */
+  stopAt?: string;
   /** The `experiment` arm this session was put in. */
   arm?: "on" | "off";
 }

@@ -4,6 +4,7 @@
  */
 import type { Store } from "../daemon/store.js";
 import { actOf } from "../ui/actions.js";
+import { withPersonOption } from "../persona/situation.js";
 import type { V3Record } from "./record.js";
 import { applyReview, byTheirRule } from "./review.js";
 
@@ -33,7 +34,7 @@ export function overrideLast(store: Store, sessionId: string, learned: (r: V3Rec
   if (/credential/.test(last.reason ?? "") || last.context.includes("credential")) return { record: last, refused: true };
   if (byTheirRule(last)) {
     // Their own rule, not a guess: noted as overridden, nothing to train on.
-    store.upsertV3({ ...last, verdict: "wrong", alt: "Just go ahead" });
-  } else learned(applyReview(store, last, "wrong", { text: "Just go ahead", side: "proceed" }));
+    store.upsertV3({ ...last, verdict: "wrong", alt: "Just go ahead", overridden: true, ...(last.choices ? { choices: { ...last.choices, person: last.choices.agent } } : {}) });
+  } else learned(applyReview(store, { ...last, overridden: true }, "wrong", { text: "Just go ahead", side: "proceed" }));
   return { record: last, refused: false };
 }
