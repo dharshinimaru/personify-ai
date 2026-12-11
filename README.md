@@ -1,6 +1,6 @@
 # personify-ai (alpha)
 
-> **Alpha.** Tested by one developer on one Mac. Expect rough edges, and please report them.
+> **Alpha.** Expect rough edges, and please report them.
 
 **Auto mode stops your agent from doing damage. Personify makes it do the work your way.**
 

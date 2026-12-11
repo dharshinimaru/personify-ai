@@ -10,7 +10,7 @@ You are not asked, and nothing is sent, when `PERSONIFY_NO_SHARE=1` or `DO_NOT_T
 
 ## Why
 
-So the people building Personify can tell whether it works for anyone besides its author, and make it decide better by seeing more than one person's decisions.
+So the people building Personify can tell whether it works, and make it decide better by learning from more decisions.
 
 ## What is sent
 
