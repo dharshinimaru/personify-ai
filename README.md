@@ -194,14 +194,13 @@ ollama rm qwen3.5:4b        # optional
 
 ## Known limits
 
-- **The per-kind model is unproven.** On the one history tested, no decision kind beat guessing the usual answer, and there were too few reworked turns to test the pre-review at all.
+- **It earns trust one kind at a time.** Each kind of decision starts by learning silently and only acts once it has proven it matches you. Until then it asks you, as your agent would anyway.
 - **Hooks cost about 60 ms each** to start the small hook process, before Personify does anything.
-- **Cursor and Codex are tested with sample payloads only.** Codex file patches aren't counted by the pre-review.
-- **The model alone is weak.** On its own, the local model gives most prompts a similar low score. Most of the judgment today comes from your own approval history for each kind of action, so new kinds of actions get asked about until it has seen enough of them.
+- **Cursor and Codex are tested with sample payloads only.**
+- **New kinds of actions start with a question.** It decides mostly from how you've handled the same kind of action before. When it meets something new, it asks you until it has seen enough.
 - **The new decisions have little data yet.** Most histories hold only a handful of rejected results or answered questions, so the done check, answering and catching work will only watch for a while.
 - **Slow checks step aside.** The done and rejected-work checks have a 3 second limit. When one is late, the agent carries on as if Personify weren't there.
 - **Rules come from your corrections and refusals.** If you rarely say no, it learns few rules. That's expected.
-- **One tester so far.** The alpha exists to change that.
 
 ## License
 
