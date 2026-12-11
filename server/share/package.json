@@ -1,0 +1,14 @@
+{
+  "name": "personify-share",
+  "private": true,
+  "version": "1.0.0",
+  "description": "The collection endpoint for Personify's opt-in sharing. Not part of the npm package.",
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "sync-schema": "cp ../../src/share/schema.ts lib/schema.ts",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": { "pg": "^8.13.0" },
+  "devDependencies": { "@types/node": "^22.0.0", "typescript": "^5.6.0" }
+}
