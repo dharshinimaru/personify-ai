@@ -182,7 +182,7 @@ export function saveAudit(store: Store, dir: string, sessionId: string, now: Dat
   }
 }
 
-export const listHeader = "  #  when          agent        repo            how long  checked  actions";
+export const listHeader = "  #  when         agent        repo          took    steps  actions";
 
 export function listSessionLines(store: Store, all: SessionInfo[], now: Date, max = 15): string[] {
   if (!all.length) return ["No sessions yet. They appear here after your next agent session."];
@@ -191,7 +191,7 @@ export function listSessionLines(store: Store, all: SessionInfo[], now: Date, ma
     const t = tallyOf(s.calls, loadSession(store, s.id).routine);
     const did = [t.held && `held ${t.held}`, t.steered && `steered ${t.steered}`, t.sent && `sent back ${t.sent}`, t.asked && `asked ${t.asked}`, t.answered && `answered ${t.answered}`].filter(Boolean).join(", ");
     const when = `${date(d, now)}${clock(d)}`;
-    const line = `${String(i + 1).padStart(3)}  ${when.padEnd(12)}  ${s.agent.padEnd(11)}  ${clip(s.repo ?? "-", 14).padEnd(14)}  ${lasted(s).replace("under a minute", "<1 min").padEnd(8)}  ${String(t.checked).padStart(7)}  ${did || "-"}`;
+    const line = `${String(i + 1).padStart(3)}  ${when.padEnd(11)}  ${s.agent.padEnd(11)}  ${clip(s.repo ?? "-", 12).padEnd(12)}  ${lasted(s).replace("under a minute", "<1 min").padEnd(6)}  ${String(t.checked).padStart(5)}  ${did || "-"}`;
     return line.length <= WIDTH ? line : `${line.slice(0, WIDTH - 1)}…`;
   });
   return [listHeader, ...row, "", "One session in full: personify audit <number>"];

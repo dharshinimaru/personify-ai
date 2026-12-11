@@ -62,9 +62,9 @@ Wrong about something? personify review --session"
 
 exports[`session audit > lists sessions, saves the file, opens it, and forgetting the repo removes it 1`] = `
 [
-  "  #  when          agent        repo            how long  checked  actions",
-  "  1  14:03         Claude Code  LifeQuest       <1 min          1  held 1",
-  "  2  Jan 8 12:02   Claude Code  other           <1 min          1  -",
+  "  #  when         agent        repo          took    steps  actions",
+  "  1  14:03        Claude Code  LifeQuest     <1 min      1  held 1",
+  "  2  Jan 8 12:02  Claude Code  other         <1 min      1  -",
   "",
   "One session in full: personify audit <number>",
 ]
