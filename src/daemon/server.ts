@@ -26,6 +26,7 @@ import { awaySummary, isEmpty, oneLine, renderAway } from "./awayReport.js";
 import { userName } from "../engine/localLlm.js";
 import { askedFor } from "./agentRules.js";
 import { notePermission } from "../persona/capture.js";
+import { checkDue } from "../persona/later.js";
 import { gatesFor, trustLevel } from "./trust.js";
 import { noteAnswered, notifyFirstAnswer } from "./firstAnswer.js";
 import { repoFromCwd } from "../engine/repoScope.js";
@@ -587,6 +588,10 @@ if (isEntry) {
     };
     setTimeout(tick, 5_000).unref();
     setInterval(tick, 3_600_000).unref();
+    // A day after a change: did it hold up? Once an hour, only for what is due.
+    const held = (): void => void checkDue(s);
+    setTimeout(held, 30_000).unref();
+    setInterval(held, 3_600_000).unref();
     // Sharing, only if you said yes. On its own timer, away from every hook; it never throws.
     const share = (): void => void shareTick(s, makeEnv());
     setTimeout(share, 60_000).unref();

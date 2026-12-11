@@ -73,6 +73,31 @@ const toItem = (r: V3Record): Item => ({
   facts: factsOf(r.situation),
 });
 
+/** How much "you said yes, then took it back a day later" adds to P(check), at most. */
+export const LATER_WEIGHT = 0.5;
+const LATER_SHRINK = 4;
+
+/** Whether a choice they let stand held up a day later: a label of its own, apart from the choice. */
+interface Later {
+  kind: DecisionKind;
+  repo?: string;
+  t: number;
+  sig: string;
+  tok: Set<string>;
+  facts: Facts;
+  /** 1 = taken back, 0.5 = reworked, 0 = still there. */
+  regret: number;
+  w: number;
+}
+
+/** Only what the person did counts: an agent changing its own work later says nothing about their judgment. */
+function toLater(r: V3Record): Later | undefined {
+  const a = r.after;
+  if (!a || r.choice === OPT_CHECK || a.by === "agent") return undefined;
+  const regret = a.status === "reverted" || a.status === "deleted" ? 1 : a.status === "edited" ? 0.5 : 0;
+  return { kind: r.kind, ...(r.repo ? { repo: r.repo } : {}), t: Date.parse(r.ts), sig: signature(r.kind, r.context), tok: new Set(tokens(r.context)), facts: factsOf(r.situation), regret, w: r.weight };
+}
+
 /** What the user said each kind depends on. */
 export type Conditions = Map<DecisionKind, Set<CondFeature>>;
 
@@ -116,6 +141,8 @@ export interface Prior {
   exactN: number;
   /** Cases of the kind where they pushed back, unweighted. */
   kindCheck: number;
+  /** Similar choices they let stand and then looked at a day later: how many, and how many they took back. */
+  later?: { n: number; regretted: number };
 }
 
 const jaccard = (a: Set<string>, b: Set<string>): number => {
@@ -150,10 +177,11 @@ export interface V3Model {
   /** Trainable records the model has seen. */
   size: number;
   conditions: Conditions;
+  later: Later[];
 }
 
 /** Chronological; `upto` limits the pool to items strictly before the situation's time (for honest back-tests). */
-export function rawPrior(m: Pick<V3Model, "items" | "byKind"> & { conditions?: Conditions }, s: Situation, upto?: number): Prior {
+export function rawPrior(m: Pick<V3Model, "items" | "byKind"> & { conditions?: Conditions; later?: Later[] }, s: Situation, upto?: number): Prior {
   const now = s.ts ? Date.parse(s.ts) : Date.now();
   const cut = upto ?? Infinity;
   const sig = signature(s.kind, s.context);
@@ -205,11 +233,28 @@ export function rawPrior(m: Pick<V3Model, "items" | "byKind"> & { conditions?: C
   }
   const pK = (kY + SHRINK.kind * pG) / (kW + SHRINK.kind);
   const pS = (sY + SHRINK.similar * pK) / (sW + SHRINK.similar);
-  const pE = (eY + SHRINK.exact * pS) / (eW + SHRINK.exact);
-  if (eN >= 2) return { p: pE, level: "exact", n: eW, check: eCheck, kindN: kN, exactN: eN, kindCheck: kC };
-  if (sW >= 1) return { p: pE, level: "similar", n: sW, check: sY, kindN: kN, exactN: eN, kindCheck: kC };
-  if (kN >= 1) return { p: pE, level: "kind", n: kW, check: kY, kindN: kN, exactN: eN, kindCheck: kC };
-  return { p: gW > 0 ? pE : 0.5, level: gW > 0 ? "global" : "none", n: gW, check: gY, kindN: kN, exactN: eN, kindCheck: kC };
+  const pHeld = (eY + SHRINK.exact * pS) / (eW + SHRINK.exact);
+  // The second label: choices like this one that didn't hold up raise the chance they'd want it checked.
+  let lW = 0;
+  let lR = 0;
+  let lN = 0;
+  let lC = 0;
+  for (const l of m.later ?? []) {
+    if (l.kind !== s.kind || l.t > now || (s.facts !== undefined && otherSide(m.conditions?.get(s.kind), s.facts, l.facts))) continue;
+    const sim = l.sig === sig ? 2 : jaccard(tok, l.tok);
+    if (sim <= 0) continue;
+    const w = l.w * sim * decay(l.t) * (s.repo && l.repo === s.repo ? SAME_REPO : 1);
+    lW += w;
+    lR += w * l.regret;
+    lN++;
+    if (l.regret === 1) lC++;
+  }
+  const pE = pHeld + (1 - pHeld) * LATER_WEIGHT * (lR / (lW + LATER_SHRINK));
+  const later = lN ? { later: { n: lN, regretted: lC } } : {};
+  if (eN >= 2) return { p: pE, level: "exact", n: eW, check: eCheck, kindN: kN, exactN: eN, kindCheck: kC, ...later };
+  if (sW >= 1) return { p: pE, level: "similar", n: sW, check: sY, kindN: kN, exactN: eN, kindCheck: kC, ...later };
+  if (kN >= 1) return { p: pE, level: "kind", n: kW, check: kY, kindN: kN, exactN: eN, kindCheck: kC, ...later };
+  return { p: gW > 0 ? pE : 0.5, level: gW > 0 ? "global" : "none", n: gW, check: gY, kindN: kN, exactN: eN, kindCheck: kC, ...later };
 }
 
 // ─── calibration ────────────────────────────────────────────────────
@@ -285,7 +330,8 @@ export function buildModel(records: V3Record[], opts: BuildOptions = {}): V3Mode
   const byKind = index(items);
   const conditions: Conditions = new Map();
   for (const r of records) addCondition(conditions, r);
-  const base = { items, byKind, conditions };
+  const later = records.flatMap((r) => toLater(r) ?? []);
+  const base = { items, byKind, conditions, later };
   const start = Math.max(1, items.length - CAL_WINDOW);
   const preq: { kind: DecisionKind; p: number; y: number }[] = [];
   for (let i = start; i < items.length; i++) {
@@ -310,6 +356,8 @@ export function buildModel(records: V3Record[], opts: BuildOptions = {}): V3Mode
 /** Add a freshly labelled record without refitting (calibrators refit on the next buildModel). */
 export function addRecord(m: V3Model, r: V3Record): void {
   addCondition(m.conditions, r);
+  const held = toLater(r);
+  if (held) m.later.push(held);
   if (!isTrainable(r)) return;
   const it = toItem(r);
   const last = m.items.at(-1);

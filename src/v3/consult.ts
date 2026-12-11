@@ -18,6 +18,7 @@ import { performance } from "node:perf_hooks";
 import { describe, noteAnswer, situationOf, track } from "../persona/capture.js";
 import { factsOf } from "../persona/conditions.js";
 import { noteCorrection, setPending } from "../persona/reason.js";
+import { noteTouched } from "../persona/later.js";
 import { withPersonOption } from "../persona/situation.js";
 import { redLineHit } from "../daemon/autoAnswer.js";
 import { parsePatch } from "../daemon/normalize/applyPatch.js";
@@ -309,6 +310,7 @@ export async function consult(d: ConsultDeps, i: ConsultInput): Promise<HookActi
     track(st, event, i.raw, root, consented(d.store, root));
     const res = await onEvent(d, i, st, model, send);
     describe(d.store, st, event, i.raw, root);
+    if (event.kind === "stop" && consented(d.store, root)) noteTouched(d.store, st, event.sessionId, root, event.timestamp);
     if (event.kind === "post_tool" && event.tool?.name === "AskUserQuestion" && !event.toolFailed) noteAnswer(d.store, event.sessionId, i.raw && typeof i.raw === "object" ? (i.raw as Record<string, unknown>).tool_response : undefined);
     usedModel = res.usedModel;
     const hold = res.override?.action === "escalate" && res.redLine === true;
